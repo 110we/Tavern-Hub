@@ -52,8 +52,10 @@ jobs:
 
       - name: Build & sign standalone Android APK
         run: |
+          set -o pipefail
           VER="${{ steps.pack.outputs.version }}"
-          eval "$(python3 - <<'PY'
+          {
+            eval "$(python3 - <<'PY'
           import os, glob
           sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or "/usr/local/lib/android/sdk"
           bt = sorted(p for p in glob.glob(f"{sdk}/build-tools/*") if os.path.isfile(f"{p}/aapt2") and os.path.isfile(f"{p}/d8") and os.path.isfile(f"{p}/apksigner"))
@@ -63,11 +65,12 @@ jobs:
           print(f'export BUILD_TOOLS="{bt[-1]}"')
           print(f'export ANDROID_JAR="{pl[-1]}"')
           PY
-          )"
-          echo "Using BUILD_TOOLS=${BUILD_TOOLS}"
-          echo "Using ANDROID_JAR=${ANDROID_JAR}"
-          export PATH="${BUILD_TOOLS}:${PATH}"
-          bash android-app/build_apk.sh "${VER}" "$PWD/dist"
+            )"
+            echo "Using BUILD_TOOLS=${BUILD_TOOLS}"
+            echo "Using ANDROID_JAR=${ANDROID_JAR}"
+            export PATH="${BUILD_TOOLS}:${PATH}"
+            bash -x android-app/build_apk.sh "${VER}" "$PWD/dist"
+          } 2>&1 | tee /tmp/apk_build.log
           cd dist
           sha256sum "Tavern-Hub-${VER}-linux.tar.gz" \
             "Tavern-Hub-${VER}-windows.zip" \
@@ -75,6 +78,19 @@ jobs:
             "Tavern-Hub-${VER}-android.apk" > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           ls -lh
+
+      - name: Save failure log on error
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/diag
+          cp /tmp/apk_build.log /tmp/diag/apk_build.log 2>/dev/null || echo "no log" > /tmp/diag/apk_build.log
+          cd /tmp/diag
+          git init -q
+          git add -A
+          git -c user.name=github-actions -c user.email=actions@github.com commit -q -m "diag"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/ci/diag
 
       - name: Create or update GitHub Release
         env:
