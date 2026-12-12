@@ -2,10 +2,11 @@ name: Release (Linux / Windows / Android APK)
 
 on:
   push:
-    tags:
-      - "v*"
+    branches:
+      - main
     paths:
       - "RELEASE_VERSION"
+      - ".github/workflows/release.yml"
   workflow_dispatch:
     inputs:
       tag:
@@ -41,8 +42,6 @@ jobs:
         run: |
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             TAG="${{ github.event.inputs.tag }}"
-          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF_NAME}"
           else
             TAG="$(tr -d '[:space:]' < RELEASE_VERSION)"
           fi
