@@ -1,4 +1,4 @@
-"""HTTP server, REST API, SSE streaming chat, and static frontend for Tavern-Hub."""
+"""HTTP server, REST API, SSE streaming chat, voice TTS endpoints, and static frontend for Tavern-Hub."""
 
 from __future__ import annotations
 
@@ -24,19 +24,18 @@ from backend.models_provider import (
     stream_chat,
     test_provider_connection,
 )
+from backend.voice_provider import VOICE_PROVIDER_PRESETS, synthesize_speech
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
 
 def mask_provider_for_client(p: dict[str, Any]) -> dict[str, Any]:
-    """Return provider payload keeping api_key editable while exposing masked preview."""
     key = p.get("api_key") or ""
     masked = (key[:4] + "..." + key[-4:]) if len(key) > 10 else ("***" if key else "")
     return {**p, "api_key_masked": masked}
 
 
 def match_lorebooks(text: str, lorebooks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Find enabled world-info entries whose keywords appear in text."""
     lower = (text or "").lower()
     hits = []
     for lb in lorebooks:
@@ -58,7 +57,6 @@ def assemble_prompt_messages(
     history: list[dict[str, Any]],
     context_length: int,
 ) -> list[dict[str, str]]:
-    """Compose SillyTavern-style structured prompt with System, Persona, Lore, 3D Memory, History, Post-History."""
     sys_sections: list[str] = []
     if preset.get("system_prompt"):
         sys_sections.append(preset["system_prompt"])
@@ -108,7 +106,6 @@ def assemble_prompt_messages(
 
 
 def parse_sillytavern_card(payload: dict[str, Any]) -> dict[str, Any]:
-    """Import SillyTavern V2 or flat JSON character card."""
     data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
     return {
         "name": data.get("name") or "导入角色",
@@ -124,7 +121,6 @@ def parse_sillytavern_card(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def export_sillytavern_card(char: dict[str, Any]) -> dict[str, Any]:
-    """Export character as SillyTavern chara_card_v2 JSON."""
     return {
         "spec": "chara_card_v2",
         "spec_version": "2.0",
@@ -144,8 +140,6 @@ def export_sillytavern_card(char: dict[str, Any]) -> dict[str, Any]:
 
 
 def create_handler(db: Database):
-    """Build a request handler bound to a Database instance."""
-
     class TavernHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -165,8 +159,7 @@ def create_handler(db: Database):
             length = int(self.headers.get("Content-Length") or 0)
             if length <= 0:
                 return {}
-            raw = self.rfile.read(length)
-            return json.loads(raw.decode("utf-8"))
+            return json.loads(self.rfile.read(length).decode("utf-8"))
 
         def _serve_static(self, req_path: str) -> None:
             rel = "index.html" if req_path in ("/", "") else req_path.lstrip("/")
@@ -187,41 +180,38 @@ def create_handler(db: Database):
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             qs = urllib.parse.parse_qs(parsed.query)
-
             try:
                 if path == "/api/health":
-                    self._send_json({"ok": True, "app": "Tavern-Hub", "version": "1.0.0"})
+                    self._send_json({"ok": True, "app": "Tavern-Hub", "version": "1.1.0"})
                     return
-
                 if path == "/api/bootstrap":
-                    chars = db.list_characters()
-                    sessions = db.list_sessions()
                     self._send_json(
                         {
                             "providers": [mask_provider_for_client(p) for p in db.list_providers()],
                             "presets": db.list_presets(),
-                            "characters": chars,
+                            "characters": db.list_characters(),
                             "personas": db.list_personas(),
                             "lorebooks": db.list_lorebooks(),
-                            "sessions": sessions,
+                            "sessions": db.list_sessions(),
                             "memory_config": db.get_memory_config(),
                             "memory_graph": build_3d_graph(db.list_memories()),
+                            "voice_config": db.get_voice_config(),
+                            "voice_presets": VOICE_PROVIDER_PRESETS,
                         }
                     )
                     return
-
+                if path == "/api/voice/config":
+                    self._send_json({"config": db.get_voice_config(), "presets": VOICE_PROVIDER_PRESETS})
+                    return
                 if path == "/api/providers":
                     self._send_json({"providers": [mask_provider_for_client(p) for p in db.list_providers()]})
                     return
-
                 if path == "/api/presets":
                     self._send_json({"presets": db.list_presets()})
                     return
-
                 if path == "/api/characters":
                     self._send_json({"characters": db.list_characters()})
                     return
-
                 m = re.fullmatch(r"/api/characters/([^/]+)/export", path)
                 if m:
                     char = db.get_character(urllib.parse.unquote(m.group(1)))
@@ -230,82 +220,53 @@ def create_handler(db: Database):
                         return
                     self._send_json(export_sillytavern_card(char))
                     return
-
                 if path == "/api/personas":
                     self._send_json({"personas": db.list_personas()})
                     return
-
                 if path == "/api/lorebooks":
                     self._send_json({"lorebooks": db.list_lorebooks()})
                     return
-
                 if path == "/api/sessions":
-                    cid = qs.get("character_id", [None])[0]
-                    self._send_json({"sessions": db.list_sessions(cid)})
+                    self._send_json({"sessions": db.list_sessions(qs.get("character_id", [None])[0])})
                     return
-
                 m = re.fullmatch(r"/api/sessions/([^/]+)/messages", path)
                 if m:
-                    sid = urllib.parse.unquote(m.group(1))
-                    self._send_json({"messages": db.list_messages(sid)})
+                    self._send_json({"messages": db.list_messages(urllib.parse.unquote(m.group(1)))})
                     return
-
                 if path == "/api/memory/config":
                     self._send_json({"config": db.get_memory_config()})
                     return
-
                 if path == "/api/memories":
-                    cid = qs.get("character_id", [None])[0]
-                    layer = qs.get("layer", [None])[0]
-                    self._send_json({"memories": db.list_memories(cid, layer)})
+                    self._send_json({"memories": db.list_memories(qs.get("character_id", [None])[0], qs.get("layer", [None])[0])})
                     return
-
                 if path == "/api/memories/graph":
-                    cid = qs.get("character_id", [None])[0]
-                    self._send_json(build_3d_graph(db.list_memories(cid)))
+                    self._send_json(build_3d_graph(db.list_memories(qs.get("character_id", [None])[0])))
                     return
-
                 if path == "/api/memories/export":
-                    self._send_json(
-                        {
-                            "version": "1.0",
-                            "config": db.get_memory_config(),
-                            "memories": db.list_memories(),
-                        }
-                    )
+                    self._send_json({"version": "1.0", "config": db.get_memory_config(), "memories": db.list_memories()})
                     return
-
                 if not path.startswith("/api/"):
                     self._serve_static(path)
                     return
-
                 self._send_json({"error": f"Unknown endpoint: {path}"}, 404)
             except Exception as exc:
                 self._send_json({"error": str(exc)}, 500)
 
         def do_POST(self) -> None:
-            parsed = urllib.parse.urlparse(self.path)
-            path = parsed.path
-
+            path = urllib.parse.urlparse(self.path).path
             try:
                 data = self._read_json()
-
                 if path == "/api/providers":
-                    p = db.upsert_provider(data)
-                    self._send_json({"provider": mask_provider_for_client(p)})
+                    self._send_json({"provider": mask_provider_for_client(db.upsert_provider(data))})
                     return
-
                 m = re.fullmatch(r"/api/providers/([^/]+)/test", path)
                 if m:
-                    pid = urllib.parse.unquote(m.group(1))
-                    p = db.get_provider(pid)
+                    p = db.get_provider(urllib.parse.unquote(m.group(1)))
                     if not p:
                         self._send_json({"error": "Provider not found"}, 404)
                         return
-                    merged = {**p, **{k: v for k, v in data.items() if v is not None}}
-                    self._send_json(test_provider_connection(merged))
+                    self._send_json(test_provider_connection({**p, **{k: v for k, v in data.items() if v is not None}}))
                     return
-
                 m = re.fullmatch(r"/api/providers/([^/]+)/models", path)
                 if m:
                     pid = urllib.parse.unquote(m.group(1))
@@ -313,43 +274,29 @@ def create_handler(db: Database):
                     if not p:
                         self._send_json({"error": "Provider not found"}, 404)
                         return
-                    merged = {**p, **{k: v for k, v in data.items() if v is not None}}
-                    models = fetch_remote_models(merged)
+                    models = fetch_remote_models({**p, **{k: v for k, v in data.items() if v is not None}})
                     updated = db.upsert_provider({"id": pid, "available_models": models})
                     self._send_json({"models": models, "provider": mask_provider_for_client(updated)})
                     return
-
                 if path == "/api/presets":
-                    pr = db.upsert_preset(data)
-                    self._send_json({"preset": pr})
+                    self._send_json({"preset": db.upsert_preset(data)})
                     return
-
                 if path == "/api/characters":
-                    ch = db.upsert_character(data)
-                    self._send_json({"character": ch})
+                    self._send_json({"character": db.upsert_character(data)})
                     return
-
                 if path == "/api/characters/import":
-                    card = parse_sillytavern_card(data)
-                    ch = db.upsert_character(card)
-                    self._send_json({"character": ch})
+                    self._send_json({"character": db.upsert_character(parse_sillytavern_card(data))})
                     return
-
                 if path == "/api/personas":
-                    pe = db.upsert_persona(data)
-                    self._send_json({"persona": pe})
+                    self._send_json({"persona": db.upsert_persona(data)})
                     return
-
                 if path == "/api/lorebooks":
-                    lb = db.upsert_lorebook(data)
-                    self._send_json({"lorebook": lb})
+                    self._send_json({"lorebook": db.upsert_lorebook(data)})
                     return
-
                 if path == "/api/sessions":
                     sess = db.create_session(data["character_id"], data.get("title"))
                     self._send_json({"session": sess, "messages": db.list_messages(sess["id"])})
                     return
-
                 if path == "/api/memories":
                     cfg = db.get_memory_config()
                     if cfg.get("embedding_enabled") and data.get("content"):
@@ -359,59 +306,57 @@ def create_handler(db: Database):
                     mem = db.upsert_memory(data)
                     self._send_json({"memory": mem, "graph": build_3d_graph(db.list_memories())})
                     return
-
                 if path == "/api/memories/import":
-                    items = data.get("memories") or []
-                    imported = []
-                    for item in items:
-                        imported.append(db.upsert_memory(item))
+                    imported = [db.upsert_memory(item) for item in (data.get("memories") or [])]
                     self._send_json({"imported_count": len(imported), "graph": build_3d_graph(db.list_memories())})
                     return
-
                 if path == "/api/memories/recall":
-                    cfg = db.get_memory_config()
-                    mems = db.list_memories(data.get("character_id"))
-                    res = recall_memories(
-                        data.get("query", ""),
-                        mems,
-                        cfg,
-                        forced_ids=data.get("forced_ids") or [],
-                    )
-                    self._send_json(res)
+                    self._send_json(recall_memories(data.get("query", ""), db.list_memories(data.get("character_id")), db.get_memory_config(), forced_ids=data.get("forced_ids") or []))
                     return
-
                 if path == "/api/chat":
                     self._handle_chat(data)
                     return
-
+                if path == "/api/voice/synthesize":
+                    cfg = db.get_voice_config()
+                    if isinstance(data.get("config_override"), dict):
+                        for k, v in data["config_override"].items():
+                            cfg[k] = v
+                    result = synthesize_speech(cfg, data.get("text", ""), character_id=data.get("character_id"))
+                    if result["mode"] == "audio":
+                        audio_bytes = result["audio"]
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", result["mime"])
+                        self.send_header("Content-Length", str(len(audio_bytes)))
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        self.wfile.write(audio_bytes)
+                        return
+                    self._send_json(result)
+                    return
                 self._send_json({"error": f"Unknown endpoint: {path}"}, 404)
             except Exception as exc:
                 self._send_json({"error": str(exc)}, 500)
 
         def do_PUT(self) -> None:
-            parsed = urllib.parse.urlparse(self.path)
-            path = parsed.path
+            path = urllib.parse.urlparse(self.path).path
             try:
                 data = self._read_json()
                 if path == "/api/memory/config":
-                    cfg = db.save_memory_config(data)
-                    self._send_json({"config": cfg})
+                    self._send_json({"config": db.save_memory_config(data)})
                     return
-
+                if path == "/api/voice/config":
+                    self._send_json({"config": db.save_voice_config(data)})
+                    return
                 m = re.fullmatch(r"/api/messages/([^/]+)", path)
                 if m:
-                    mid = urllib.parse.unquote(m.group(1))
-                    ok = db.update_message(mid, data.get("content", ""))
-                    self._send_json({"ok": ok})
+                    self._send_json({"ok": db.update_message(urllib.parse.unquote(m.group(1)), data.get("content", ""))})
                     return
-
                 self._send_json({"error": f"Unknown endpoint: {path}"}, 404)
             except Exception as exc:
                 self._send_json({"error": str(exc)}, 500)
 
         def do_DELETE(self) -> None:
-            parsed = urllib.parse.urlparse(self.path)
-            path = parsed.path
+            path = urllib.parse.urlparse(self.path).path
             try:
                 routes = [
                     (r"/api/providers/([^/]+)", db.delete_provider),
@@ -425,16 +370,14 @@ def create_handler(db: Database):
                 for pattern, fn in routes:
                     m = re.fullmatch(pattern, path)
                     if m:
-                        ok = fn(urllib.parse.unquote(m.group(1)))
-                        self._send_json({"ok": ok})
+                        self._send_json({"ok": fn(urllib.parse.unquote(m.group(1)))})
                         return
                 self._send_json({"error": f"Unknown endpoint: {path}"}, 404)
             except Exception as exc:
                 self._send_json({"error": str(exc)}, 500)
 
         def _send_sse(self, event: str, payload: dict[str, Any]) -> None:
-            chunk = f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
-            self.wfile.write(chunk)
+            self.wfile.write(f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8"))
             self.wfile.flush()
 
         def _handle_chat(self, data: dict[str, Any]) -> None:
@@ -448,7 +391,6 @@ def create_handler(db: Database):
             if not session:
                 self._send_json({"error": "Session not found"}, 404)
                 return
-
             character = db.get_character(session["character_id"])
             if not character:
                 self._send_json({"error": "Character not found"}, 404)
@@ -474,8 +416,7 @@ def create_handler(db: Database):
 
             recalled_pack = {"items": [], "total_tokens": 0, "formatted": "", "query": user_text}
             if mem_cfg.get("enabled") and (mem_cfg.get("auto_recall") or forced_ids):
-                mems = db.list_memories(character["id"])
-                recalled_pack = recall_memories(user_text, mems, mem_cfg, forced_ids=forced_ids)
+                recalled_pack = recall_memories(user_text, db.list_memories(character["id"]), mem_cfg, forced_ids=forced_ids)
                 if not mem_cfg.get("auto_recall") and forced_ids:
                     recalled_pack["items"] = [i for i in recalled_pack["items"] if i.get("forced")]
                 recalled_ids = [i["id"] for i in recalled_pack["items"]]
@@ -483,53 +424,20 @@ def create_handler(db: Database):
             else:
                 recalled_ids = []
 
-            recent_text = "\n".join(m["content"] for m in history[-4:])
-            lore_hits = match_lorebooks(recent_text, db.list_lorebooks())
-
+            lore_hits = match_lorebooks("\n".join(m["content"] for m in history[-4:]), db.list_lorebooks())
             params = dict(preset.get("params") or {})
-            prompt_messages = assemble_prompt_messages(
-                character=character,
-                persona=persona,
-                preset=preset,
-                lore_hits=lore_hits,
-                memory_block=recalled_pack["formatted"],
-                history=history,
-                context_length=int(params.get("context_length") or 16384),
-            )
+            prompt_messages = assemble_prompt_messages(character, persona, preset, lore_hits, recalled_pack["formatted"], history, int(params.get("context_length") or 16384))
 
             if not want_sse:
-                chunks = list(
-                    stream_chat(
-                        provider=provider,
-                        messages=prompt_messages,
-                        params={**params, "stream": False},
-                        character_name=character["name"],
-                        user_text=user_text,
-                        recalled_items=recalled_pack["items"],
-                    )
-                )
-                reply = "".join(chunks)
-                saved = db.add_message(
-                    session_id,
-                    "assistant",
-                    reply,
-                    recalled_memory_ids=recalled_ids,
-                    meta={"provider": provider["id"], "model": provider["model"]},
-                )
+                reply = "".join(stream_chat(provider, prompt_messages, {**params, "stream": False}, character["name"], user_text, recalled_pack["items"]))
+                saved = db.add_message(session_id, "assistant", reply, recalled_memory_ids=recalled_ids, meta={"provider": provider["id"], "model": provider["model"]})
                 auto_mem = None
                 if mem_cfg.get("enabled") and mem_cfg.get("auto_extract"):
                     cand = auto_extract_memory_candidate(user_text, reply)
                     if cand:
                         cand["character_id"] = character["id"]
                         auto_mem = db.upsert_memory(cand)
-                self._send_json(
-                    {
-                        "message": saved,
-                        "recalled": recalled_pack["items"],
-                        "lore_hits": [l["name"] for l in lore_hits],
-                        "auto_memory": auto_mem,
-                    }
-                )
+                self._send_json({"message": saved, "recalled": recalled_pack["items"], "lore_hits": [l["name"] for l in lore_hits], "auto_memory": auto_mem})
                 return
 
             self.send_response(HTTPStatus.OK)
@@ -538,61 +446,21 @@ def create_handler(db: Database):
             self.send_header("Connection", "close")
             self.end_headers()
 
-            self._send_sse(
-                "recall",
-                {
-                    "items": [
-                        {
-                            "id": i["id"],
-                            "title": i["title"],
-                            "layer": i["layer"],
-                            "score": i["score"],
-                            "reasons": i["reasons"],
-                            "forced": i.get("forced", False),
-                        }
-                        for i in recalled_pack["items"]
-                    ],
-                    "total_tokens": recalled_pack["total_tokens"],
-                    "lore_hits": [l["name"] for l in lore_hits],
-                },
-            )
-
+            self._send_sse("recall", {"items": [{"id": i["id"], "title": i["title"], "layer": i["layer"], "score": i["score"], "reasons": i["reasons"], "forced": i.get("forced", False)} for i in recalled_pack["items"]], "total_tokens": recalled_pack["total_tokens"], "lore_hits": [l["name"] for l in lore_hits]})
             full_parts: list[str] = []
             try:
-                for piece in stream_chat(
-                    provider=provider,
-                    messages=prompt_messages,
-                    params=params,
-                    character_name=character["name"],
-                    user_text=user_text,
-                    recalled_items=recalled_pack["items"],
-                ):
+                for piece in stream_chat(provider, prompt_messages, params, character["name"], user_text, recalled_pack["items"]):
                     full_parts.append(piece)
                     self._send_sse("delta", {"text": piece})
-
                 reply = "".join(full_parts)
-                saved = db.add_message(
-                    session_id,
-                    "assistant",
-                    reply,
-                    recalled_memory_ids=recalled_ids,
-                    meta={"provider": provider["id"], "model": provider["model"]},
-                )
+                saved = db.add_message(session_id, "assistant", reply, recalled_memory_ids=recalled_ids, meta={"provider": provider["id"], "model": provider["model"]})
                 auto_mem = None
                 if mem_cfg.get("enabled") and mem_cfg.get("auto_extract"):
                     cand = auto_extract_memory_candidate(user_text, reply)
                     if cand:
                         cand["character_id"] = character["id"]
                         auto_mem = db.upsert_memory(cand)
-
-                self._send_sse(
-                    "done",
-                    {
-                        "message": saved,
-                        "recalled_ids": recalled_ids,
-                        "auto_memory": auto_mem,
-                    },
-                )
+                self._send_sse("done", {"message": saved, "recalled_ids": recalled_ids, "auto_memory": auto_mem})
             except Exception as exc:
                 self._send_sse("error", {"error": str(exc)})
 
@@ -601,7 +469,6 @@ def create_handler(db: Database):
 
 def create_server(host: str = "127.0.0.1", port: int = 8000, db_path: str | Path | None = None) -> ThreadingHTTPServer:
     db = Database(db_path)
-    handler_cls = create_handler(db)
-    server = ThreadingHTTPServer((host, port), handler_cls)
+    server = ThreadingHTTPServer((host, port), create_handler(db))
     server.db = db  # type: ignore[attr-defined]
     return server
