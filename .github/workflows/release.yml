@@ -53,14 +53,21 @@ jobs:
       - name: Build & sign standalone Android APK
         run: |
           VER="${{ steps.pack.outputs.version }}"
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          BUILD_TOOLS="$(ls -d "${SDK_ROOT}"/build-tools/34.* "${SDK_ROOT}"/build-tools/* 2>/dev/null | head -1)"
-          PLATFORM_JAR="$(ls -d "${SDK_ROOT}"/platforms/android-34/android.jar "${SDK_ROOT}"/platforms/android-*/android.jar 2>/dev/null | head -1)"
-          echo "BUILD_TOOLS=${BUILD_TOOLS}"
-          echo "PLATFORM_JAR=${PLATFORM_JAR}"
+          eval "$(python3 - <<'PY'
+          import os, glob
+          sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or "/usr/local/lib/android/sdk"
+          bt = sorted(p for p in glob.glob(f"{sdk}/build-tools/*") if os.path.isfile(f"{p}/aapt2") and os.path.isfile(f"{p}/d8") and os.path.isfile(f"{p}/apksigner"))
+          pl = sorted(glob.glob(f"{sdk}/platforms/android-*/android.jar"))
+          if not bt or not pl:
+              raise SystemExit(f"Android SDK tools missing under {sdk}: bt={bt}, pl={pl}")
+          print(f'export BUILD_TOOLS="{bt[-1]}"')
+          print(f'export ANDROID_JAR="{pl[-1]}"')
+          PY
+          )"
+          echo "Using BUILD_TOOLS=${BUILD_TOOLS}"
+          echo "Using ANDROID_JAR=${ANDROID_JAR}"
           export PATH="${BUILD_TOOLS}:${PATH}"
-          export ANDROID_JAR="${PLATFORM_JAR}"
-          bash android-app/build_apk.sh "${VER}" dist
+          bash android-app/build_apk.sh "${VER}" "$PWD/dist"
           cd dist
           sha256sum "Tavern-Hub-${VER}-linux.tar.gz" \
             "Tavern-Hub-${VER}-windows.zip" \
