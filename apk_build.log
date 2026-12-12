@@ -1,0 +1,42 @@
+Using BUILD_TOOLS=/usr/local/lib/android/sdk/build-tools/37.0.0
+Using ANDROID_JAR=/usr/local/lib/android/sdk/platforms/android-37.2/android.jar
++ set -euo pipefail
++++ dirname android-app/build_apk.sh
+++ cd android-app
+++ pwd
++ SCRIPT_DIR=/home/runner/work/Tavern-Hub/Tavern-Hub/android-app
+++ cd /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/..
+++ pwd
++ ROOT_DIR=/home/runner/work/Tavern-Hub/Tavern-Hub
++ VERSION=1.1.0
++ OUT_DIR=/home/runner/work/Tavern-Hub/Tavern-Hub/dist
++ '[' -n '' ']'
++ ANDROID_JAR=/usr/local/lib/android/sdk/platforms/android-37.2/android.jar
++ '[' '!' -f /usr/local/lib/android/sdk/platforms/android-37.2/android.jar ']'
++ BUILD_DIR=/home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build
++ rm -rf /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build
++ mkdir -p /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build/res_flat /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build/gen /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build/classes /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build/dex /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build/assets/www /home/runner/work/Tavern-Hub/Tavern-Hub/dist
++ echo '[1/6] Syncing frontend assets into APK...'
+[1/6] Syncing frontend assets into APK...
++ cp -r /home/runner/work/Tavern-Hub/Tavern-Hub/frontend/css /home/runner/work/Tavern-Hub/Tavern-Hub/frontend/index.html /home/runner/work/Tavern-Hub/Tavern-Hub/frontend/js /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build/assets/www/
++ echo '[2/6] Compiling Android resources with aapt2...'
+[2/6] Compiling Android resources with aapt2...
++ AAPT_INCLUDE=/usr/local/lib/android/sdk/platforms/android-37.2/android.jar
++ python3 -c 'import zipfile,sys; sys.exit(0 if '\''resources.arsc'\'' in zipfile.ZipFile(sys.argv[1]).namelist() else 1)' /usr/local/lib/android/sdk/platforms/android-37.2/android.jar
++ aapt2 compile --dir /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/res -o /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build/res.zip
++ aapt2 link -I /usr/local/lib/android/sdk/platforms/android-37.2/android.jar --manifest /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/AndroidManifest.xml -A /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build/assets --java /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build/gen -o /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build/unsigned.apk /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build/res.zip
++ echo '[3/6] Compiling Java sources...'
+[3/6] Compiling Java sources...
++ find /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/src /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build/gen -name '*.java'
++ javac -source 1.8 -target 1.8 -encoding UTF-8 -classpath /usr/local/lib/android/sdk/platforms/android-37.2/android.jar -d /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build/classes @/home/runner/work/Tavern-Hub/Tavern-Hub/android-app/build/sources.txt
+warning: [options] bootstrap class path not set in conjunction with -source 8
+warning: [options] source value 8 is obsolete and will be removed in a future release
+warning: [options] target value 8 is obsolete and will be removed in a future release
+warning: [options] To suppress warnings about obsolete options, use -Xlint:-options.
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+4 warnings
++ echo '[4/6] Converting bytecode to DEX with d8...'
+[4/6] Converting bytecode to DEX with d8...
++ find /home/runner/work/Tavern-Hub/Tavern-Hub/android-app/classes -name '*.class'
+find: ‘/home/runner/work/Tavern-Hub/Tavern-Hub/android-app/classes’: No such file or directory
