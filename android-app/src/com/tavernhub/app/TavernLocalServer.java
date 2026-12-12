@@ -122,7 +122,7 @@ public class TavernLocalServer {
 
             if ("GET".equals(method)) {
                 if ("/api/health".equals(path)) {
-                    sendJson(out, 200, new JSONObject().put("ok", true).put("app", "Tavern-Hub-Android").put("version", "1.1.1"));
+                    sendJson(out, 200, new JSONObject().put("ok", true).put("app", "Tavern-Hub-Android").put("version", "1.1.2"));
                     return;
                 }
                 if ("/api/bootstrap".equals(path)) {
@@ -487,7 +487,9 @@ public class TavernLocalServer {
         try (OutputStream os = c.getOutputStream()) { os.write(reqBody.toString().getBytes(StandardCharsets.UTF_8)); }
 
         if (!wantStream) {
-            String text = new JSONObject(new String(readAll(c.getInputStream()), StandardCharsets.UTF_8)).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+            JSONObject respObj = new JSONObject(new String(readAll(c.getInputStream()), StandardCharsets.UTF_8));
+            JSONObject msgObj = respObj.getJSONArray("choices").getJSONObject(0).getJSONObject("message");
+            String text = !msgObj.isNull("content") ? msgObj.optString("content", "") : "";
             fullReply.append(text);
             sendSse(out, "delta", new JSONObject().put("text", text));
             return;
@@ -505,7 +507,7 @@ public class TavernLocalServer {
                     JSONArray choices = ev.optJSONArray("choices");
                     if (choices != null && choices.length() > 0) {
                         JSONObject delta = choices.getJSONObject(0).optJSONObject("delta");
-                        String chunk = delta != null ? delta.optString("content", "") : "";
+                        String chunk = (delta != null && !delta.isNull("content")) ? delta.optString("content", "") : "";
                         if (!chunk.isEmpty()) {
                             fullReply.append(chunk);
                             sendSse(out, "delta", new JSONObject().put("text", chunk));

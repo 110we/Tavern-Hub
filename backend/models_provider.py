@@ -33,6 +33,7 @@ def build_openai_request(
             body[key] = params[key]
     if params.get("stop_sequences"):
         body["stop"] = params["stop_sequences"]
+    # Optional extended samplers supported by OpenRouter/vLLM/Ollama/Kobold
     for ext_key in ("top_k", "min_p", "repetition_penalty"):
         val = params.get(ext_key)
         if val is not None and provider.get("id") in ("openrouter", "ollama", "lmstudio", "siliconflow", "custom"):
@@ -226,7 +227,7 @@ def _extract_stream_chunk(proto: str, event: dict[str, Any]) -> str:
     choices = event.get("choices") or []
     if choices:
         delta = choices[0].get("delta") or {}
-        return delta.get("content") or delta.get("reasoning_content") or ""
+        return delta.get("content") or ""
     return ""
 
 
