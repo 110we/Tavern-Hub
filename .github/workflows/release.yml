@@ -1,0 +1,94 @@
+name: Release (Linux / Windows / Android APK)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.1.0)"
+        required: true
+        default: "v1.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build 3-Platform Installers & Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Run unit and API integration tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Build Linux, Windows, and Android-Termux packages
+        id: pack
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          VER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          python3 scripts/build_packages.py --version "${VER}" --out dist
+
+      - name: Build & sign standalone Android APK
+        run: |
+          VER="${{ steps.pack.outputs.version }}"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          BUILD_TOOLS="$(ls -d "${SDK_ROOT}"/build-tools/* | sort -V | tail -1)"
+          PLATFORM_JAR="$(ls -d "${SDK_ROOT}"/platforms/android-*/android.jar | sort -V | tail -1)"
+          export PATH="${BUILD_TOOLS}:${PATH}"
+          export ANDROID_JAR="${PLATFORM_JAR}"
+          bash android-app/build_apk.sh "${VER}" dist
+          cd dist
+          sha256sum "Tavern-Hub-${VER}-linux.tar.gz" \
+            "Tavern-Hub-${VER}-windows.zip" \
+            "Tavern-Hub-${VER}-android-termux.tar.gz" \
+            "Tavern-Hub-${VER}-android.apk" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          ls -lh
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.pack.outputs.tag }}"
+          VER="${{ steps.pack.outputs.version }}"
+          cat > /tmp/release_notes.md <<EOF
+          ## Tavern-Hub ${TAG}（AI 酒馆 · 调用式 3D 记忆库 · 声音系统 · 三环境安装包）
+
+          ### 发行包清单
+          - \`Tavern-Hub-${VER}-android.apk\`：独立 Android APK（免 Termux/Python，内置本地 HTTP/SSE 服务、原生 Android TTS 与调用式 3D 记忆星图）
+          - \`Tavern-Hub-${VER}-linux.tar.gz\`：Linux 一键安装包（含 \`install.sh\`）
+          - \`Tavern-Hub-${VER}-windows.zip\`：Windows 一键安装包（含 \`install.bat\` / \`start.bat\`）
+          - \`Tavern-Hub-${VER}-android-termux.tar.gz\`：Android Termux/AGY 命令行安装包
+          - \`SHA256SUMS.txt\`：全部产物 SHA-256 校验值
+
+          ### SHA-256 校验
+          \`\`\`
+          $(cat dist/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/Tavern-Hub-* dist/SHA256SUMS.txt --clobber
+            gh release edit "${TAG}" --title "Tavern-Hub ${TAG}" --notes-file /tmp/release_notes.md
+          else
+            gh release create "${TAG}" dist/Tavern-Hub-* dist/SHA256SUMS.txt \
+              --title "Tavern-Hub ${TAG}" \
+              --notes-file /tmp/release_notes.md
+          fi
