@@ -51,7 +51,7 @@ find "$SCRIPT_DIR/classes" -name "*.class" > "$BUILD_DIR/classes.txt"
 d8 --lib "$ANDROID_JAR" --min-api 24 --output "$BUILD_DIR/dex" $(cat "$BUILD_DIR/classes.txt")
 
 echo "[5/6] Packaging classes.dex into APK..."
-python3 - "$BUILD_DIR/unsigned.apk" "$BUILD_DIR/dex/classes.dex" "$BUILD_DIR/aligned.apk" <<'PY'
+python3 - "$BUILD_DIR/unsigned.apk" "$BUILD_DIR/dex/classes.dex" "$BUILD_DIR/merged.apk" <<'PY'
 import sys, zipfile
 src_apk, dex_path, out_apk = sys.argv[1], sys.argv[2], sys.argv[3]
 with zipfile.ZipFile(src_apk, "r") as zin, zipfile.ZipFile(out_apk, "w") as zout:
@@ -60,11 +60,17 @@ with zipfile.ZipFile(src_apk, "r") as zin, zipfile.ZipFile(out_apk, "w") as zout
     zout.write(dex_path, "classes.dex", compress_type=zipfile.ZIP_DEFLATED)
 PY
 
+if command -v zipalign >/dev/null 2>&1; then
+  zipalign -f -p 4 "$BUILD_DIR/merged.apk" "$BUILD_DIR/aligned.apk"
+else
+  cp "$BUILD_DIR/merged.apk" "$BUILD_DIR/aligned.apk"
+fi
+
 echo "[6/6] Signing APK..."
 KEYSTORE="$BUILD_DIR/debug.keystore"
-keytool -genkeypair -v -keystore "$KEYSTORE" -storepass android -keypass android \
+keytool -genkeypair -keystore "$KEYSTORE" -storepass android -keypass android \
   -alias tavernhub -keyalg RSA -keysize 2048 -validity 10000 \
-  -dname "CN=Tavern-Hub, OU=Mobile, O=110we, L=Starport, ST=Net, C=CN" >/dev/null 2>&1
+  -dname "CN=Tavern-Hub, OU=Mobile, O=110we, L=Starport, ST=Net, C=CN"
 
 FINAL_APK="$OUT_DIR/Tavern-Hub-${VERSION}-android.apk"
 apksigner sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
