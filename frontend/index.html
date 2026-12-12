@@ -3,17 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-  <title>Tavern-Hub · AI 酒馆 &amp; 调用式 3D 记忆库</title>
+  <title>Tavern-Hub · 二次元星夜 AI 酒馆 &amp; 调用式 3D 记忆库</title>
   <link rel="stylesheet" href="/css/style.css" />
 </head>
 <body>
+  <canvas id="anime-bg-canvas" class="anime-bg-canvas"></canvas>
   <div id="app" class="app-shell">
     <aside id="sidebar" class="sidebar">
       <div class="brand">
         <div class="brand-logo">🍸</div>
         <div>
           <div class="brand-title">Tavern-Hub</div>
-          <div class="brand-sub">AI 酒馆 · 调用式 3D 记忆库</div>
+          <div class="brand-sub">二次元星夜酒馆 · 调用式 3D 记忆库</div>
         </div>
         <button id="btn-close-sidebar" class="icon-btn mobile-only" title="收起侧栏">✕</button>
       </div>
@@ -243,11 +244,16 @@
         <div class="topbar-right">
           <button id="btn-invoke-3d" class="invoke-3d-btn" title="呼出调用式 3D 记忆库 (Ctrl+M)">
             <span class="pulse-dot"></span>
-            🧊 调用 3D 记忆库
+            ✦ 调用 3D 记忆星图
             <span id="mem-count-pill" class="count-pill">0</span>
           </button>
         </div>
       </header>
+
+      <div id="vn-banner" class="vn-banner">
+        <span id="vn-scene-text" class="vn-scene-text">✦ 银雾星港 · 琥珀灯塔酒馆</span>
+        <span class="vn-badge">✨ 二次元星夜酒馆</span>
+      </div>
 
       <div id="queued-memory-bar" class="queued-bar hidden">
         <span class="queued-label">⚡ 本轮已调用 3D 记忆：</span>
@@ -259,12 +265,12 @@
 
       <footer class="composer-wrap">
         <div class="composer">
-          <textarea id="chat-input" rows="2" placeholder="输入对话内容... (Enter 发送，Shift+Enter 换行，Ctrl+M 呼出 3D 记忆库)"></textarea>
+          <textarea id="chat-input" rows="2" placeholder="输入对话内容... (Enter 发送，Shift+Enter 换行，Ctrl+M 呼出 3D 记忆星图)"></textarea>
           <div class="composer-actions">
             <button id="btn-voice-input" class="secondary-btn" title="浏览器语音输入转文字">🎤 语音</button>
             <button id="btn-quick-memorize" class="secondary-btn" title="将输入框内容直接存为 3D 记忆节点">💾 存记忆</button>
             <button id="btn-regenerate" class="secondary-btn" title="重新生成最后一条回复">↻ 重试</button>
-            <button id="btn-send" class="primary-btn">发送 ➤</button>
+            <button id="btn-send" class="primary-btn">发送 ✦</button>
           </div>
         </div>
       </footer>
@@ -277,8 +283,8 @@
         <div class="vault-title-wrap">
           <span class="vault-icon">🧊</span>
           <div>
-            <div class="vault-title">调用式 3D 记忆星图 · Callable 3D Memory Vault</div>
-            <div class="vault-sub">拖拽旋转 · 滚轮/手势缩放 · 点击节点聚焦并一键调用注入对话</div>
+            <div class="vault-title">✦ 星界调用式 3D 记忆殿堂 · Callable 3D Memory Vault</div>
+            <div class="vault-sub">拖拽旋转 · 滚轮/双指缩放 · 点击节点聚焦并一键调用注入对话</div>
           </div>
         </div>
         <div class="vault-controls">
@@ -301,7 +307,7 @@
         <aside id="vault-inspector" class="vault-inspector">
           <div id="inspector-empty" class="inspector-empty">
             <div class="empty-orb">✨</div>
-            <p>点击左侧 3D 空间中的任意记忆节点，查看详情、调整层级权重，或<strong>一键调用注入当前酒馆对话</strong>。</p>
+            <p>点击左侧 3D 星界中的任意记忆节点，查看详情、调整层级权重，或<strong>一键调用注入当前酒馆对话</strong>。</p>
             <button id="btn-inspector-new" class="primary-btn mt-10">+ 创建新记忆节点</button>
           </div>
 
