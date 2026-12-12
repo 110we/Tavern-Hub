@@ -54,6 +54,8 @@ export const api = {
   importMemories: (payload) => request("/api/memories/import", { method: "POST", body: JSON.stringify(payload) }),
   exportMemoriesUrl: () => "/api/memories/export",
 
+  saveVoiceConfig: (cfg) => request("/api/voice/config", { method: "PUT", body: JSON.stringify(cfg) }),
+
   async streamChat(payload, handlers = {}) {
     const res = await fetch("/api/chat", {
       method: "POST",

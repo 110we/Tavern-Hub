@@ -18,6 +18,8 @@ from backend.memory_engine import (
     recall_memories,
 )
 from backend.models_provider import build_provider_request
+from backend.voice_provider import build_tts_request, clean_text_for_tts
+from scripts.build_packages import build_all
 
 
 class TestModelsProvider(unittest.TestCase):
@@ -137,10 +139,57 @@ class TestHTTPServerIntegration(unittest.TestCase):
         self.assertGreaterEqual(len(boot["presets"]), 3)
         self.assertGreaterEqual(len(boot["memory_graph"]["nodes"]), 8)
 
-        for asset in ("/", "/css/style.css", "/js/api.js", "/js/memory3d.js", "/js/app.js"):
+        for asset in ("/", "/css/style.css", "/js/api.js", "/js/memory3d.js", "/js/voice.js", "/js/app.js"):
             with urllib.request.urlopen(self.base + asset, timeout=10) as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertGreater(len(resp.read()), 100)
+
+    def test_voice_config_and_synthesize(self) -> None:
+        cleaned = clean_text_for_tts("*轻轻微笑* 欢迎来到琥珀灯塔 [系统提示]", strip_actions=True)
+        self.assertEqual(cleaned, "欢迎来到琥珀灯塔")
+
+        u1, h1, _, m1 = build_tts_request(
+            {"provider": "openai", "base_url": "https://api.openai.com/v1", "api_key": "sk", "voice_id": "nova"},
+            "你好",
+        )
+        self.assertTrue(u1.endswith("/audio/speech"))
+        self.assertEqual(h1["Authorization"], "Bearer sk")
+        self.assertEqual(m1, "audio/mpeg")
+
+        u2, h2, _, _ = build_tts_request(
+            {"provider": "elevenlabs", "api_key": "ek", "voice_id": "v1"},
+            "hello",
+        )
+        self.assertIn("/text-to-speech/v1", u2)
+        self.assertEqual(h2["xi-api-key"], "ek")
+
+        u3, _, _, m3 = build_tts_request(
+            {"provider": "gpt_sovits", "gpt_sovits_url": "http://127.0.0.1:9880/tts", "lang": "zh-CN"},
+            "你好",
+        )
+        self.assertEqual(u3, "http://127.0.0.1:9880/tts")
+        self.assertEqual(m3, "audio/wav")
+
+        code, vcfg = self._req("/api/voice/config", "PUT", {"provider": "browser", "speed": 1.15, "auto_play": True})
+        self.assertEqual(code, 200)
+        self.assertEqual(vcfg["config"]["speed"], 1.15)
+        self.assertTrue(vcfg["config"]["auto_play"])
+
+        code, synth = self._req("/api/voice/synthesize", "POST", {"text": "*举杯* 干杯，旅人！"})
+        self.assertEqual(code, 200)
+        self.assertEqual(synth["mode"], "browser")
+        self.assertEqual(synth["text"], "干杯，旅人！")
+
+    def test_three_platform_packaging(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            built = build_all(Path(tmp), version="1.1.0")
+            names = [p.name for p in built]
+            self.assertIn("Tavern-Hub-1.1.0-linux.tar.gz", names)
+            self.assertIn("Tavern-Hub-1.1.0-windows.zip", names)
+            self.assertIn("Tavern-Hub-1.1.0-android-termux.tar.gz", names)
+            self.assertIn("SHA256SUMS.txt", names)
+            for p in built:
+                self.assertGreater(p.stat().st_size, 50)
 
     def test_memory_crud_and_chat_sse_flow(self) -> None:
         code, cfg_res = self._req("/api/memory/config", "PUT", {"top_k": 4, "retrieval_mode": "hybrid"})
