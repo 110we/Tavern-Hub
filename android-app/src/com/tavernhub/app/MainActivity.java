@@ -30,8 +30,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        getWindow().setStatusBarColor(0xFF0b0e17);
-        getWindow().setNavigationBarColor(0xFF0b0e17);
+        getWindow().setStatusBarColor(0xFF120d26);
+        getWindow().setNavigationBarColor(0xFF120d26);
 
         tts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
@@ -74,7 +74,20 @@ public class MainActivity extends Activity {
                 Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("*/*");
-                startActivityForResult(Intent.createChooser(intent, "选择 JSON 文件"), FILE_CHOOSER_REQ);
+                String[] accept = params != null ? params.getAcceptTypes() : null;
+                boolean wantsMedia = false;
+                if (accept != null) {
+                    for (String t : accept) {
+                        if (t != null && (t.contains("image") || t.contains("video"))) {
+                            wantsMedia = true;
+                            break;
+                        }
+                    }
+                }
+                if (wantsMedia) {
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
+                }
+                startActivityForResult(Intent.createChooser(intent, wantsMedia ? "选择图片或视频" : "选择文件"), FILE_CHOOSER_REQ);
                 return true;
             }
         });

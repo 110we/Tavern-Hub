@@ -15,24 +15,47 @@ async function request(path, options = {}) {
 export const api = {
   bootstrap: () => request("/api/bootstrap"),
 
+  // Providers
   saveProvider: (payload) => request("/api/providers", { method: "POST", body: JSON.stringify(payload) }),
   testProvider: (id, payload = {}) =>
     request(`/api/providers/${encodeURIComponent(id)}/test`, { method: "POST", body: JSON.stringify(payload) }),
   fetchModels: (id, payload = {}) =>
     request(`/api/providers/${encodeURIComponent(id)}/models`, { method: "POST", body: JSON.stringify(payload) }),
 
+  // Presets
   savePreset: (payload) => request("/api/presets", { method: "POST", body: JSON.stringify(payload) }),
   deletePreset: (id) => request(`/api/presets/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
+  // Characters
   saveCharacter: (payload) => request("/api/characters", { method: "POST", body: JSON.stringify(payload) }),
   deleteCharacter: (id) => request(`/api/characters/${encodeURIComponent(id)}`, { method: "DELETE" }),
   importCharacter: (card) => request("/api/characters/import", { method: "POST", body: JSON.stringify(card) }),
   exportCharacterUrl: (id) => `/api/characters/${encodeURIComponent(id)}/export`,
 
+  // Personas & Lorebooks
   savePersona: (payload) => request("/api/personas", { method: "POST", body: JSON.stringify(payload) }),
+  deletePersona: (id) => request(`/api/personas/${encodeURIComponent(id)}`, { method: "DELETE" }),
   saveLorebook: (payload) => request("/api/lorebooks", { method: "POST", body: JSON.stringify(payload) }),
   deleteLorebook: (id) => request(`/api/lorebooks/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
+  // Media Upload (Images & Videos for Avatars / Stage Backgrounds)
+  async uploadMedia(file) {
+    const res = await fetch("/api/media/upload", {
+      method: "POST",
+      headers: {
+        "Content-Type": file.type || "application/octet-stream",
+        "X-Filename": encodeURIComponent(file.name || "upload.png"),
+      },
+      body: file,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `上传失败 (HTTP ${res.status})`);
+    }
+    return data;
+  },
+
+  // Sessions & Messages
   createSession: (characterId, title) =>
     request("/api/sessions", { method: "POST", body: JSON.stringify({ character_id: characterId, title }) }),
   deleteSession: (id) => request(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
@@ -41,6 +64,7 @@ export const api = {
     request(`/api/messages/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ content }) }),
   deleteMessage: (id) => request(`/api/messages/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
+  // Memory Vault
   saveMemoryConfig: (cfg) => request("/api/memory/config", { method: "PUT", body: JSON.stringify(cfg) }),
   getMemoryGraph: (characterId = "") =>
     request(`/api/memories/graph${characterId ? `?character_id=${encodeURIComponent(characterId)}` : ""}`),
@@ -54,8 +78,10 @@ export const api = {
   importMemories: (payload) => request("/api/memories/import", { method: "POST", body: JSON.stringify(payload) }),
   exportMemoriesUrl: () => "/api/memories/export",
 
+  // Voice
   saveVoiceConfig: (cfg) => request("/api/voice/config", { method: "PUT", body: JSON.stringify(cfg) }),
 
+  // SSE Streaming Chat
   async streamChat(payload, handlers = {}) {
     const res = await fetch("/api/chat", {
       method: "POST",
