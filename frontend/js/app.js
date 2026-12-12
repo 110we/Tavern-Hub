@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { Memory3DVault } from "./memory3d.js";
+import { VoiceEngine } from "./voice.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -13,6 +14,7 @@ const state = {
   messages: [],
   memoryConfig: null,
   memoryGraph: { layers: {}, nodes: [], edges: [] },
+  voiceConfig: null,
   activeCharacterId: null,
   activeSessionId: null,
   queuedMemoryIds: new Set(),
@@ -22,6 +24,7 @@ const state = {
 };
 
 let vault3d = null;
+const voice = new VoiceEngine();
 
 function toast(msg) {
   const el = $("toast");
@@ -65,6 +68,7 @@ async function reloadAll() {
   state.sessions = data.sessions || [];
   state.memoryConfig = data.memory_config;
   state.memoryGraph = data.memory_graph;
+  state.voiceConfig = data.voice_config;
 
   if (!state.activeCharacterId && state.characters.length) {
     state.activeCharacterId = state.characters[0].id;
@@ -80,15 +84,12 @@ async function reloadAll() {
   renderSessions();
   renderPersonaAndLore();
   renderMemoryConfig();
+  renderVoiceConfig();
   sync3DVault();
   updateTopbar();
 
-  if (state.activeSessionId) {
-    await loadMessages(state.activeSessionId);
-  } else {
-    state.messages = [];
-    renderMessages();
-  }
+  if (state.activeSessionId) await loadMessages(state.activeSessionId);
+  else { state.messages = []; renderMessages(); }
 }
 
 function updateTopbar() {
@@ -97,9 +98,7 @@ function updateTopbar() {
   $("active-char-avatar").textContent = char?.avatar || "🍸";
   $("active-char-name").textContent = char?.name || "未选择角色";
   const keyBadge = prov?.has_api_key ? "已配置密钥" : "离线演示模式";
-  $("active-model-badge").textContent = prov
-    ? `${prov.name} · ${prov.model} (${keyBadge})`
-    : "未配置模型";
+  $("active-model-badge").textContent = prov ? `${prov.name} · ${prov.model} (${keyBadge})` : "未配置模型";
   $("mem-count-pill").textContent = String((state.memoryGraph.nodes || []).length);
 }
 
@@ -121,16 +120,8 @@ function renderCharacters() {
     `;
     card.addEventListener("click", async (e) => {
       const act = e.target?.dataset?.act;
-      if (act === "edit") {
-        e.stopPropagation();
-        openCharacterModal(c);
-        return;
-      }
-      if (act === "export") {
-        e.stopPropagation();
-        window.open(api.exportCharacterUrl(c.id), "_blank");
-        return;
-      }
+      if (act === "edit") { e.stopPropagation(); openCharacterModal(c); return; }
+      if (act === "export") { e.stopPropagation(); window.open(api.exportCharacterUrl(c.id), "_blank"); return; }
       state.activeCharacterId = c.id;
       const cs = state.sessions.filter((s) => s.character_id === c.id);
       if (cs.length) {
@@ -145,6 +136,7 @@ function renderCharacters() {
       }
       renderCharacters();
       renderSessions();
+      renderVoiceConfig();
       updateTopbar();
     });
     wrap.appendChild(card);
@@ -154,16 +146,10 @@ function renderCharacters() {
 function renderSessions() {
   const wrap = $("session-list");
   wrap.innerHTML = "";
-  const list = state.sessions.filter((s) => s.character_id === state.activeCharacterId);
-  for (const s of list) {
+  for (const s of state.sessions.filter((x) => x.character_id === state.activeCharacterId)) {
     const row = document.createElement("div");
     row.className = `item-card ${s.id === state.activeSessionId ? "active" : ""}`;
-    row.innerHTML = `
-      <div class="item-card-top">
-        <div class="item-card-name">💬 ${escapeHtml(s.title)}</div>
-        <button class="mini-btn" data-del="1">删</button>
-      </div>
-    `;
+    row.innerHTML = `<div class="item-card-top"><div class="item-card-name">💬 ${escapeHtml(s.title)}</div><button class="mini-btn" data-del="1">删</button></div>`;
     row.addEventListener("click", async (e) => {
       if (e.target?.dataset?.del) {
         e.stopPropagation();
@@ -208,11 +194,7 @@ function renderMessages() {
     let recalledHtml = "";
     if (!isUser && m.recalled_memory_ids && m.recalled_memory_ids.length) {
       const chips = m.recalled_memory_ids
-        .map((id) => {
-          const node = nodeMap.get(id);
-          const title = node ? node.title : id;
-          return `<span class="mem-chip" data-focus-mem="${escapeHtml(id)}">🧊 ${escapeHtml(title)}</span>`;
-        })
+        .map((id) => `<span class="mem-chip" data-focus-mem="${escapeHtml(id)}">🧊 ${escapeHtml(nodeMap.get(id)?.title || id)}</span>`)
         .join("");
       recalledHtml = `<div class="msg-recalled"><span>已调用 3D 记忆：</span>${chips}</div>`;
     }
@@ -223,6 +205,7 @@ function renderMessages() {
         <div class="msg-header">
           <span>${escapeHtml(author)}</span>
           <div class="msg-actions">
+            <button class="mini-btn" data-speak-msg="${escapeHtml(m.id)}" title="朗读此消息">🔊</button>
             <button class="mini-btn" data-edit-msg="${escapeHtml(m.id)}">编辑</button>
             <button class="mini-btn" data-del-msg="${escapeHtml(m.id)}">删除</button>
           </div>
@@ -234,12 +217,18 @@ function renderMessages() {
     box.appendChild(row);
   }
 
-  box.querySelectorAll("[data-focus-mem]").forEach((el) => {
-    el.addEventListener("click", () => {
-      open3DVault(el.dataset.focusMem);
+  box.querySelectorAll("[data-focus-mem]").forEach((el) => el.addEventListener("click", () => open3DVault(el.dataset.focusMem)));
+  box.querySelectorAll("[data-speak-msg]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      const msg = state.messages.find((x) => x.id === el.dataset.speakMsg);
+      if (!msg) return;
+      try {
+        await voice.speak(msg.content, { characterId: state.activeCharacterId || "", volume: state.voiceConfig?.volume ?? 0.9 });
+      } catch (err) {
+        toast(`语音播放失败：${err.message}`);
+      }
     });
   });
-
   box.querySelectorAll("[data-del-msg]").forEach((el) => {
     el.addEventListener("click", async () => {
       await api.deleteMessage(el.dataset.delMsg);
@@ -247,7 +236,6 @@ function renderMessages() {
       renderMessages();
     });
   });
-
   box.querySelectorAll("[data-edit-msg]").forEach((el) => {
     el.addEventListener("click", async () => {
       const msg = state.messages.find((x) => x.id === el.dataset.editMsg);
@@ -260,7 +248,6 @@ function renderMessages() {
       }
     });
   });
-
   box.scrollTop = box.scrollHeight;
 }
 
@@ -286,8 +273,7 @@ function fillProviderForm(providerId) {
   $("prov-base-url").value = p.base_url || "";
   $("prov-api-key").value = p.api_key || "";
   $("prov-model").value = p.model || "";
-  const dl = $("prov-model-datalist");
-  dl.innerHTML = (p.available_models || []).map((m) => `<option value="${escapeHtml(m)}"></option>`).join("");
+  $("prov-model-datalist").innerHTML = (p.available_models || []).map((m) => `<option value="${escapeHtml(m)}"></option>`).join("");
   $("provider-status").textContent = p.is_active ? "✅ 当前已启用此模型渠道" : "未启用（点击“保存并启用”切换）";
 }
 
@@ -312,11 +298,7 @@ function fillPresetForm(presetId) {
   $("preset-name").value = pr.name || "";
   $("preset-system").value = pr.system_prompt || "";
   $("preset-post").value = pr.post_history_instructions || "";
-
-  const setRange = (id, valId, val, digits = 2) => {
-    $(id).value = val;
-    $(valId).textContent = Number(val).toFixed(digits);
-  };
+  const setRange = (id, valId, val, digits = 2) => { $(id).value = val; $(valId).textContent = Number(val).toFixed(digits); };
   setRange("param-temperature", "val-temp", p.temperature ?? 0.85, 2);
   setRange("param-top-p", "val-top-p", p.top_p ?? 0.92, 2);
   setRange("param-top-k", "val-top-k", p.top_k ?? 40, 0);
@@ -334,7 +316,6 @@ function renderPersonaAndLore() {
   const activePersona = state.personas.find((p) => p.is_active) || state.personas[0];
   $("persona-name").value = activePersona?.name || "旅人";
   $("persona-desc").value = activePersona?.description || "";
-
   const wrap = $("lorebook-list");
   wrap.innerHTML = "";
   for (const lb of state.lorebooks) {
@@ -353,15 +334,8 @@ function renderPersonaAndLore() {
     `;
     card.addEventListener("click", async (e) => {
       const act = e.target?.dataset?.act;
-      if (act === "toggle") {
-        await api.saveLorebook({ ...lb, enabled: !lb.enabled });
-        lb.enabled = !lb.enabled;
-        renderPersonaAndLore();
-      } else if (act === "del") {
-        await api.deleteLorebook(lb.id);
-        state.lorebooks = state.lorebooks.filter((x) => x.id !== lb.id);
-        renderPersonaAndLore();
-      }
+      if (act === "toggle") { await api.saveLorebook({ ...lb, enabled: !lb.enabled }); lb.enabled = !lb.enabled; renderPersonaAndLore(); }
+      else if (act === "del") { await api.deleteLorebook(lb.id); state.lorebooks = state.lorebooks.filter((x) => x.id !== lb.id); renderPersonaAndLore(); }
     });
     wrap.appendChild(card);
   }
@@ -389,6 +363,67 @@ function renderMemoryConfig() {
   $("mcfg-template").value = c.inject_template || "【调用式 3D 记忆库召回】\n{memories}";
 }
 
+function renderVoiceConfig() {
+  const v = state.voiceConfig || {};
+  const amb = v.ambience || {};
+  const cv = v.character_voices || {};
+  $("vcfg-enabled").checked = v.enabled !== false;
+  $("vcfg-auto-play").checked = Boolean(v.auto_play);
+  $("vcfg-strip-actions").checked = v.strip_actions !== false;
+  $("vcfg-provider").value = v.provider || "browser";
+  $("vcfg-base-url").value = v.base_url || "https://api.openai.com/v1";
+  $("vcfg-api-key").value = v.api_key || "";
+  $("vcfg-model").value = v.model || "tts-1";
+  $("vcfg-voice-id").value = v.voice_id || "nova";
+  $("vcfg-char-voice").value = state.activeCharacterId ? (cv[state.activeCharacterId] || "") : "";
+  $("vcfg-lang").value = v.lang || "zh-CN";
+  $("vcfg-speed").value = v.speed ?? 1.0;
+  $("val-vspeed").textContent = Number(v.speed ?? 1.0).toFixed(2);
+  $("vcfg-pitch").value = v.pitch ?? 1.0;
+  $("val-vpitch").textContent = Number(v.pitch ?? 1.0).toFixed(2);
+  $("vcfg-volume").value = v.volume ?? 0.9;
+  $("val-vvol").textContent = Number(v.volume ?? 0.9).toFixed(2);
+  $("vcfg-sovits-url").value = v.gpt_sovits_url || "http://127.0.0.1:9880/tts";
+  $("vcfg-sovits-ref").value = v.gpt_sovits_ref_audio || "";
+  $("vcfg-sovits-prompt").value = v.gpt_sovits_prompt_text || "";
+  $("vcfg-amb-enabled").checked = Boolean(amb.enabled);
+  $("vcfg-amb-preset").value = amb.preset || "rain";
+  $("vcfg-amb-vol").value = amb.volume ?? 0.25;
+  $("val-ambvol").textContent = Number(amb.volume ?? 0.25).toFixed(2);
+}
+
+function gatherVoiceConfig() {
+  const existingCharVoices = { ...(state.voiceConfig?.character_voices || {}) };
+  const charVoiceVal = $("vcfg-char-voice").value.trim();
+  if (state.activeCharacterId) {
+    if (charVoiceVal) existingCharVoices[state.activeCharacterId] = charVoiceVal;
+    else delete existingCharVoices[state.activeCharacterId];
+  }
+  return {
+    enabled: $("vcfg-enabled").checked,
+    auto_play: $("vcfg-auto-play").checked,
+    strip_actions: $("vcfg-strip-actions").checked,
+    provider: $("vcfg-provider").value,
+    base_url: $("vcfg-base-url").value.trim(),
+    api_key: $("vcfg-api-key").value.trim(),
+    model: $("vcfg-model").value.trim(),
+    voice_id: $("vcfg-voice-id").value.trim(),
+    lang: $("vcfg-lang").value,
+    speed: Number($("vcfg-speed").value),
+    pitch: Number($("vcfg-pitch").value),
+    volume: Number($("vcfg-volume").value),
+    gpt_sovits_url: $("vcfg-sovits-url").value.trim(),
+    gpt_sovits_ref_audio: $("vcfg-sovits-ref").value.trim(),
+    gpt_sovits_prompt_text: $("vcfg-sovits-prompt").value.trim(),
+    character_voices: existingCharVoices,
+    ambience: {
+      enabled: $("vcfg-amb-enabled").checked,
+      preset: $("vcfg-amb-preset").value,
+      volume: Number($("vcfg-amb-vol").value),
+    },
+  };
+}
+
 function sync3DVault() {
   if (!vault3d) return;
   vault3d.setGraph(state.memoryGraph);
@@ -406,10 +441,7 @@ function renderVaultLegend() {
     const pill = document.createElement("button");
     pill.className = `legend-pill ${vault3d.hiddenLayers.has(key) ? "dim" : ""}`;
     pill.innerHTML = `<span class="legend-dot" style="background:${meta.color}"></span>${escapeHtml(meta.label)}`;
-    pill.addEventListener("click", () => {
-      vault3d.toggleLayer(key);
-      renderVaultLegend();
-    });
+    pill.addEventListener("click", () => { vault3d.toggleLayer(key); renderVaultLegend(); });
     legend.appendChild(pill);
   }
 }
@@ -417,22 +449,15 @@ function renderVaultLegend() {
 function renderQueuedBar() {
   const bar = $("queued-memory-bar");
   const chips = $("queued-memory-chips");
-  if (!state.queuedMemoryIds.size) {
-    bar.classList.add("hidden");
-    return;
-  }
+  if (!state.queuedMemoryIds.size) { bar.classList.add("hidden"); return; }
   bar.classList.remove("hidden");
   chips.innerHTML = "";
   const nodeMap = new Map((state.memoryGraph.nodes || []).map((n) => [n.id, n]));
   for (const id of state.queuedMemoryIds) {
-    const node = nodeMap.get(id);
     const chip = document.createElement("span");
     chip.className = "mem-chip";
-    chip.textContent = `🧊 ${node ? node.title : id} ×`;
-    chip.addEventListener("click", () => {
-      state.queuedMemoryIds.delete(id);
-      sync3DVault();
-    });
+    chip.textContent = `🧊 ${nodeMap.get(id)?.title || id} ×`;
+    chip.addEventListener("click", () => { state.queuedMemoryIds.delete(id); sync3DVault(); });
     chips.appendChild(chip);
   }
 }
@@ -477,10 +502,7 @@ function populateInspector(node) {
 
 async function sendChat(regenerate = false) {
   if (state.isGenerating) return;
-  if (!state.activeSessionId) {
-    toast("请先创建一个对话会话");
-    return;
-  }
+  if (!state.activeSessionId) { toast("请先创建一个对话会话"); return; }
   const input = $("chat-input");
   const text = input.value.trim();
   if (!regenerate && !text) return;
@@ -491,13 +513,7 @@ async function sendChat(regenerate = false) {
     input.value = "";
     state.messages.push({ id: "temp-user", role: "user", content: text, recalled_memory_ids: [] });
   }
-
-  const assistantMsg = {
-    id: "temp-assistant",
-    role: "assistant",
-    content: "⏳ 正在检索 3D 记忆库并生成回复...",
-    recalled_memory_ids: [],
-  };
+  const assistantMsg = { id: "temp-assistant", role: "assistant", content: "⏳ 正在检索 3D 记忆库并生成回复...", recalled_memory_ids: [] };
   state.messages.push(assistantMsg);
   renderMessages();
 
@@ -506,27 +522,17 @@ async function sendChat(regenerate = false) {
 
   try {
     await api.streamChat(
-      {
-        session_id: state.activeSessionId,
-        message: text,
-        forced_memory_ids: forcedIds,
-        regenerate,
-      },
+      { session_id: state.activeSessionId, message: text, forced_memory_ids: forcedIds, regenerate },
       {
         recall: (info) => {
           state.lastRecalledItems = info.items || [];
           assistantMsg.recalled_memory_ids = state.lastRecalledItems.map((i) => i.id);
           if (vault3d) vault3d.highlightRecalled(state.lastRecalledItems);
-          if (state.lastRecalledItems.length) {
-            toast(`🧊 3D 记忆库已自动调用 ${state.lastRecalledItems.length} 个节点 (${info.total_tokens} tok)`);
-          }
+          if (state.lastRecalledItems.length) toast(`🧊 3D 记忆库已自动调用 ${state.lastRecalledItems.length} 个节点 (${info.total_tokens} tok)`);
           renderMessages();
         },
         delta: (d) => {
-          if (!started) {
-            assistantMsg.content = "";
-            started = true;
-          }
+          if (!started) { assistantMsg.content = ""; started = true; }
           assistantMsg.content += d.text || "";
           renderMessages();
         },
@@ -535,15 +541,12 @@ async function sendChat(regenerate = false) {
           await loadMessages(state.activeSessionId);
           state.memoryGraph = await api.getMemoryGraph();
           sync3DVault();
-          if (res.auto_memory) {
-            toast(`✨ 已自动写入新 3D 记忆节点：${res.auto_memory.title}`);
+          if (res.auto_memory) toast(`✨ 已自动写入新 3D 记忆节点：${res.auto_memory.title}`);
+          if (state.voiceConfig?.enabled && state.voiceConfig?.auto_play && res.message?.content) {
+            voice.speak(res.message.content, { characterId: state.activeCharacterId || "", volume: state.voiceConfig?.volume ?? 0.9 }).catch(() => {});
           }
         },
-        error: (e) => {
-          assistantMsg.content = `❌ 生成失败：${e.error}`;
-          renderMessages();
-          toast(e.error);
-        },
+        error: (e) => { assistantMsg.content = `❌ 生成失败：${e.error}`; renderMessages(); toast(e.error); },
       }
     );
   } catch (err) {
@@ -610,20 +613,16 @@ function bindUI() {
 
   $("btn-toggle-sidebar").addEventListener("click", () => $("sidebar").classList.toggle("open"));
   $("btn-close-sidebar").addEventListener("click", () => $("sidebar").classList.remove("open"));
-
   $("btn-new-char").addEventListener("click", () => openCharacterModal(null));
   $("input-import-char").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const json = JSON.parse(await file.text());
-      const res = await api.importCharacter(json);
+      const res = await api.importCharacter(JSON.parse(await file.text()));
       state.activeCharacterId = res.character.id;
       await reloadAll();
       toast(`已导入角色卡：${res.character.name}`);
-    } catch (err) {
-      toast(`导入失败：${err.message}`);
-    }
+    } catch (err) { toast(`导入失败：${err.message}`); }
     e.target.value = "";
   });
 
@@ -649,13 +648,7 @@ function bindUI() {
         <label>默认模型<input id="np-model" type="text" placeholder="gpt-4o" /></label>
       `,
       async () => {
-        const res = await api.saveProvider({
-          name: $("np-name").value.trim() || "自定义渠道",
-          protocol: $("np-proto").value,
-          base_url: $("np-url").value.trim(),
-          model: $("np-model").value.trim() || "gpt-4o",
-          is_active: true,
-        });
+        const res = await api.saveProvider({ name: $("np-name").value.trim() || "自定义渠道", protocol: $("np-proto").value, base_url: $("np-url").value.trim(), model: $("np-model").value.trim() || "gpt-4o", is_active: true });
         await reloadAll();
         $("provider-select").value = res.provider.id;
         fillProviderForm(res.provider.id);
@@ -664,16 +657,7 @@ function bindUI() {
     );
   });
 
-  const gatherProviderForm = () => ({
-    id: $("provider-select").value,
-    name: $("prov-name").value.trim(),
-    protocol: $("prov-protocol").value,
-    base_url: $("prov-base-url").value.trim(),
-    api_key: $("prov-api-key").value.trim(),
-    model: $("prov-model").value.trim(),
-    is_active: true,
-  });
-
+  const gatherProviderForm = () => ({ id: $("provider-select").value, name: $("prov-name").value.trim(), protocol: $("prov-protocol").value, base_url: $("prov-base-url").value.trim(), api_key: $("prov-api-key").value.trim(), model: $("prov-model").value.trim(), is_active: true });
   $("btn-save-provider").addEventListener("click", async () => {
     const payload = gatherProviderForm();
     await api.saveProvider(payload);
@@ -682,7 +666,6 @@ function bindUI() {
     fillProviderForm(payload.id);
     toast("模型渠道已保存并启用");
   });
-
   $("btn-fetch-models").addEventListener("click", async () => {
     const payload = gatherProviderForm();
     $("provider-status").textContent = "⏳ 正在拉取远程模型列表...";
@@ -691,37 +674,20 @@ function bindUI() {
       await reloadAll();
       $("provider-select").value = payload.id;
       fillProviderForm(payload.id);
-      $("provider-status").textContent = `✅ 成功拉取 ${res.models.length} 个模型，可在模型输入框下拉选择`;
-    } catch (err) {
-      $("provider-status").textContent = `❌ 拉取失败：${err.message}`;
-    }
+      $("provider-status").textContent = `✅ 成功拉取 ${res.models.length} 个模型`;
+    } catch (err) { $("provider-status").textContent = `❌ 拉取失败：${err.message}`; }
   });
-
   $("btn-test-provider").addEventListener("click", async () => {
     const payload = gatherProviderForm();
     $("provider-status").textContent = "⏳ 正在测试连接...";
     const res = await api.testProvider(payload.id, payload);
-    $("provider-status").textContent = res.ok
-      ? `✅ 连接正常！检测到 ${res.models_count} 个可用模型`
-      : `❌ 连接失败：${res.error}`;
+    $("provider-status").textContent = res.ok ? `✅ 连接正常！检测到 ${res.models_count} 个可用模型` : `❌ 连接失败：${res.error}`;
   });
 
   $("preset-select").addEventListener("change", (e) => fillPresetForm(e.target.value));
-  const sliderPairs = [
-    ["param-temperature", "val-temp", 2],
-    ["param-top-p", "val-top-p", 2],
-    ["param-top-k", "val-top-k", 0],
-    ["param-min-p", "val-min-p", 2],
-    ["param-frequency-penalty", "val-freq", 2],
-    ["param-presence-penalty", "val-pres", 2],
-    ["param-repetition-penalty", "val-rep", 2],
-  ];
-  for (const [sid, vid, d] of sliderPairs) {
-    $(sid).addEventListener("input", () => {
-      $(vid).textContent = Number($(sid).value).toFixed(d);
-    });
+  for (const [sid, vid, d] of [["param-temperature", "val-temp", 2], ["param-top-p", "val-top-p", 2], ["param-top-k", "val-top-k", 0], ["param-min-p", "val-min-p", 2], ["param-frequency-penalty", "val-freq", 2], ["param-presence-penalty", "val-pres", 2], ["param-repetition-penalty", "val-rep", 2]]) {
+    $(sid).addEventListener("input", () => { $(vid).textContent = Number($(sid).value).toFixed(d); });
   }
-
   $("btn-new-preset").addEventListener("click", async () => {
     const res = await api.savePreset({ name: "新自定义预设", is_active: true });
     await reloadAll();
@@ -729,34 +695,19 @@ function bindUI() {
     fillPresetForm(res.preset.id);
     toast("已新建预设");
   });
-
   $("btn-save-preset").addEventListener("click", async () => {
     const stopStr = $("param-stop").value.trim();
-    const payload = {
+    await api.savePreset({
       id: $("preset-select").value,
       name: $("preset-name").value.trim() || "未命名预设",
       system_prompt: $("preset-system").value,
       post_history_instructions: $("preset-post").value,
       is_active: true,
-      params: {
-        temperature: Number($("param-temperature").value),
-        top_p: Number($("param-top-p").value),
-        top_k: Number($("param-top-k").value),
-        min_p: Number($("param-min-p").value),
-        frequency_penalty: Number($("param-frequency-penalty").value),
-        presence_penalty: Number($("param-presence-penalty").value),
-        repetition_penalty: Number($("param-repetition-penalty").value),
-        max_tokens: Number($("param-max-tokens").value),
-        context_length: Number($("param-context-length").value),
-        stop_sequences: stopStr ? stopStr.split(",").map((s) => s.trim()).filter(Boolean) : [],
-        stream: $("param-stream").checked,
-      },
-    };
-    await api.savePreset(payload);
+      params: { temperature: Number($("param-temperature").value), top_p: Number($("param-top-p").value), top_k: Number($("param-top-k").value), min_p: Number($("param-min-p").value), frequency_penalty: Number($("param-frequency-penalty").value), presence_penalty: Number($("param-presence-penalty").value), repetition_penalty: Number($("param-repetition-penalty").value), max_tokens: Number($("param-max-tokens").value), context_length: Number($("param-context-length").value), stop_sequences: stopStr ? stopStr.split(",").map((s) => s.trim()).filter(Boolean) : [], stream: $("param-stream").checked },
+    });
     await reloadAll();
     toast("生成预设与采样参数已保存并启用");
   });
-
   $("btn-delete-preset").addEventListener("click", async () => {
     const id = $("preset-select").value;
     if (!id) return;
@@ -767,33 +718,16 @@ function bindUI() {
 
   $("btn-save-persona").addEventListener("click", async () => {
     const cur = state.personas.find((p) => p.is_active) || state.personas[0];
-    await api.savePersona({
-      id: cur?.id,
-      name: $("persona-name").value.trim() || "旅人",
-      description: $("persona-desc").value.trim(),
-      is_active: true,
-    });
+    await api.savePersona({ id: cur?.id, name: $("persona-name").value.trim() || "旅人", description: $("persona-desc").value.trim(), is_active: true });
     await reloadAll();
     toast("用户人设已保存");
   });
-
   $("btn-add-lore").addEventListener("click", () => {
     openModal(
       "添加世界书条目",
-      `
-        <label>条目标题<input id="lb-name" type="text" placeholder="如 星港法则" /></label>
-        <label>触发关键词（逗号分隔）<input id="lb-kw" type="text" placeholder="星港, 法则, 禁令" /></label>
-        <label>设定内容<textarea id="lb-content" rows="3"></textarea></label>
-        <label>优先级<input id="lb-prio" type="number" value="80" /></label>
-      `,
+      `<label>条目标题<input id="lb-name" type="text" /></label><label>触发关键词（逗号分隔）<input id="lb-kw" type="text" /></label><label>设定内容<textarea id="lb-content" rows="3"></textarea></label><label>优先级<input id="lb-prio" type="number" value="80" /></label>`,
       async () => {
-        await api.saveLorebook({
-          name: $("lb-name").value.trim() || "新世界书",
-          keywords: $("lb-kw").value,
-          content: $("lb-content").value.trim(),
-          priority: Number($("lb-prio").value || 50),
-          enabled: true,
-        });
+        await api.saveLorebook({ name: $("lb-name").value.trim() || "新世界书", keywords: $("lb-kw").value, content: $("lb-content").value.trim(), priority: Number($("lb-prio").value || 50), enabled: true });
         await reloadAll();
         toast("世界书条目已添加");
       }
@@ -801,49 +735,29 @@ function bindUI() {
   });
 
   $("btn-save-memcfg").addEventListener("click", async () => {
-    const cfg = {
-      enabled: $("mcfg-enabled").checked,
-      auto_recall: $("mcfg-auto-recall").checked,
-      auto_extract: $("mcfg-auto-extract").checked,
-      retrieval_mode: $("mcfg-mode").value,
-      top_k: Number($("mcfg-topk").value),
-      min_score: Number($("mcfg-minscore").value),
-      max_inject_tokens: Number($("mcfg-maxtokens").value),
-      time_decay: Number($("mcfg-decay").value),
-      embedding_enabled: $("mcfg-emb-enabled").checked,
-      embedding_base_url: $("mcfg-emb-url").value.trim(),
-      embedding_api_key: $("mcfg-emb-key").value.trim(),
-      embedding_model: $("mcfg-emb-model").value.trim(),
+    const res = await api.saveMemoryConfig({
+      enabled: $("mcfg-enabled").checked, auto_recall: $("mcfg-auto-recall").checked, auto_extract: $("mcfg-auto-extract").checked,
+      retrieval_mode: $("mcfg-mode").value, top_k: Number($("mcfg-topk").value), min_score: Number($("mcfg-minscore").value),
+      max_inject_tokens: Number($("mcfg-maxtokens").value), time_decay: Number($("mcfg-decay").value),
+      embedding_enabled: $("mcfg-emb-enabled").checked, embedding_base_url: $("mcfg-emb-url").value.trim(),
+      embedding_api_key: $("mcfg-emb-key").value.trim(), embedding_model: $("mcfg-emb-model").value.trim(),
       inject_template: $("mcfg-template").value,
-      visual_3d: {
-        auto_rotate: $("mcfg-3d-rotate").checked,
-        show_edges: $("mcfg-3d-edges").checked,
-        show_labels: $("mcfg-3d-labels").checked,
-        pulse_on_recall: $("mcfg-3d-pulse").checked,
-      },
-    };
-    const res = await api.saveMemoryConfig(cfg);
+      visual_3d: { auto_rotate: $("mcfg-3d-rotate").checked, show_edges: $("mcfg-3d-edges").checked, show_labels: $("mcfg-3d-labels").checked, pulse_on_recall: $("mcfg-3d-pulse").checked },
+    });
     state.memoryConfig = res.config;
     sync3DVault();
     toast("记忆库配置已保存");
   });
-
-  $("btn-export-memories").addEventListener("click", () => {
-    window.open(api.exportMemoriesUrl(), "_blank");
-  });
-
+  $("btn-export-memories").addEventListener("click", () => window.open(api.exportMemoriesUrl(), "_blank"));
   $("input-import-memories").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const json = JSON.parse(await file.text());
-      const res = await api.importMemories(json);
+      const res = await api.importMemories(JSON.parse(await file.text()));
       state.memoryGraph = res.graph;
       sync3DVault();
       toast(`已导入 ${res.imported_count} 条 3D 记忆节点`);
-    } catch (err) {
-      toast(`导入失败：${err.message}`);
-    }
+    } catch (err) { toast(`导入失败：${err.message}`); }
     e.target.value = "";
   });
 
@@ -851,15 +765,10 @@ function bindUI() {
   $("btn-open-3d-from-cfg").addEventListener("click", () => open3DVault());
   $("btn-vault-close").addEventListener("click", close3DVault);
   $("btn-vault-reset-cam").addEventListener("click", () => vault3d.resetCamera());
-  $("btn-vault-fullscreen").addEventListener("click", () => {
-    $("vault-window").classList.toggle("fullscreen");
-    setTimeout(() => vault3d.resize(), 60);
-  });
+  $("btn-vault-fullscreen").addEventListener("click", () => { $("vault-window").classList.toggle("fullscreen"); setTimeout(() => vault3d.resize(), 60); });
   $("btn-vault-add").addEventListener("click", () => populateInspector(null));
   $("btn-inspector-new").addEventListener("click", () => populateInspector(null));
-  $("insp-importance").addEventListener("input", () => {
-    $("insp-imp-val").textContent = Number($("insp-importance").value).toFixed(2);
-  });
+  $("insp-importance").addEventListener("input", () => { $("insp-imp-val").textContent = Number($("insp-importance").value).toFixed(2); });
 
   $("btn-vault-recall").addEventListener("click", async () => {
     const q = $("vault-search-input").value.trim();
@@ -867,12 +776,8 @@ function bindUI() {
     const items = res.items || [];
     vault3d.highlightRecalled(items);
     const tele = $("vault-telemetry");
-    if (!items.length) {
-      tele.classList.remove("hidden");
-      tele.innerHTML = `未检索到匹配「${escapeHtml(q)}」的记忆节点。`;
-      return;
-    }
     tele.classList.remove("hidden");
+    if (!items.length) { tele.innerHTML = `未检索到匹配「${escapeHtml(q)}」的记忆节点。`; return; }
     tele.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
         <strong>⚡ 检索命中 ${items.length} 个节点（约 ${res.total_tokens} tokens）</strong>
@@ -880,55 +785,33 @@ function bindUI() {
       </div>
       <div>${items.map((i) => `• <strong>${escapeHtml(i.title)}</strong> (${i.score.toFixed(2)}) — ${escapeHtml(i.reasons.join(" / "))}`).join("<br/>")}</div>
     `;
-    $("btn-tele-queue-all").addEventListener("click", () => {
-      items.forEach((i) => state.queuedMemoryIds.add(i.id));
-      sync3DVault();
-      toast(`已将 ${items.length} 个 3D 记忆节点挂载到下次对话`);
-    });
+    $("btn-tele-queue-all").addEventListener("click", () => { items.forEach((i) => state.queuedMemoryIds.add(i.id)); sync3DVault(); toast(`已挂载 ${items.length} 个 3D 记忆节点`); });
     populateInspector(items[0]);
   });
-
-  $("vault-search-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") $("btn-vault-recall").click();
-  });
+  $("vault-search-input").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn-vault-recall").click(); });
 
   $("btn-insp-invoke").addEventListener("click", () => {
     const id = $("insp-id").value;
     if (!id) return;
-    if (state.queuedMemoryIds.has(id)) {
-      state.queuedMemoryIds.delete(id);
-      toast("已取消该记忆节点挂载");
-    } else {
-      state.queuedMemoryIds.add(id);
-      toast("⚡ 已调用该 3D 记忆节点，将在下一轮对话强制注入");
-    }
+    if (state.queuedMemoryIds.has(id)) { state.queuedMemoryIds.delete(id); toast("已取消该记忆节点挂载"); }
+    else { state.queuedMemoryIds.add(id); toast("⚡ 已调用该 3D 记忆节点，将在下一轮对话强制注入"); }
     sync3DVault();
     const node = (state.memoryGraph.nodes || []).find((n) => n.id === id);
     if (node) populateInspector(node);
   });
-
   $("btn-insp-save").addEventListener("click", async () => {
-    const payload = {
-      id: $("insp-id").value || undefined,
-      character_id: state.activeCharacterId || "",
-      title: $("insp-title").value.trim() || "新记忆节点",
-      layer: $("insp-layer").value,
-      content: $("insp-content").value.trim(),
-      tags: $("insp-tags").value,
-      importance: Number($("insp-importance").value),
-      pinned: $("insp-pinned").checked,
-    };
-    const res = await api.saveMemory(payload);
+    const res = await api.saveMemory({
+      id: $("insp-id").value || undefined, character_id: state.activeCharacterId || "",
+      title: $("insp-title").value.trim() || "新记忆节点", layer: $("insp-layer").value,
+      content: $("insp-content").value.trim(), tags: $("insp-tags").value,
+      importance: Number($("insp-importance").value), pinned: $("insp-pinned").checked,
+    });
     state.memoryGraph = res.graph;
     sync3DVault();
     const saved = state.memoryGraph.nodes.find((n) => n.id === res.memory.id);
-    if (saved) {
-      vault3d.focusNode(saved.id);
-      populateInspector(saved);
-    }
+    if (saved) { vault3d.focusNode(saved.id); populateInspector(saved); }
     toast("3D 记忆节点已保存");
   });
-
   $("btn-insp-delete").addEventListener("click", async () => {
     const id = $("insp-id").value;
     if (!id) return;
@@ -940,48 +823,57 @@ function bindUI() {
     $("inspector-empty").classList.remove("hidden");
     toast("记忆节点已删除");
   });
-
-  $("btn-clear-queued").addEventListener("click", () => {
-    state.queuedMemoryIds.clear();
-    sync3DVault();
-  });
+  $("btn-clear-queued").addEventListener("click", () => { state.queuedMemoryIds.clear(); sync3DVault(); });
 
   $("btn-send").addEventListener("click", () => sendChat(false));
   $("btn-regenerate").addEventListener("click", () => sendChat(true));
+  $("btn-voice-input").addEventListener("click", () => {
+    try {
+      voice.toggleListening(
+        state.voiceConfig?.lang || "zh-CN",
+        (txt) => { const inp = $("chat-input"); inp.value = (inp.value ? inp.value + " " : "") + txt; toast(`🎤 已识别：${txt}`); },
+        (listening) => { $("btn-voice-input").textContent = listening ? "🔴 聆听中..." : "🎤 语音"; }
+      );
+    } catch (err) { toast(err.message); }
+  });
+
+  for (const [sid, vid] of [["vcfg-speed", "val-vspeed"], ["vcfg-pitch", "val-vpitch"], ["vcfg-volume", "val-vvol"], ["vcfg-amb-vol", "val-ambvol"]]) {
+    $(sid).addEventListener("input", () => { $(vid).textContent = Number($(sid).value).toFixed(2); });
+  }
+  $("btn-voice-stop").addEventListener("click", () => { voice.stop(); voice.stopAmbience(); $("vcfg-amb-enabled").checked = false; toast("已停止语音与背景氛围音"); });
+  $("btn-save-voice").addEventListener("click", async () => {
+    const cfg = gatherVoiceConfig();
+    const res = await api.saveVoiceConfig(cfg);
+    state.voiceConfig = res.config;
+    voice.setAmbience(cfg.ambience.enabled, cfg.ambience.preset, cfg.ambience.volume);
+    $("voice-status").textContent = "✅ 声音配置已保存";
+    toast("声音配置已保存");
+  });
+  $("btn-test-voice").addEventListener("click", async () => {
+    const cfg = gatherVoiceConfig();
+    $("voice-status").textContent = "⏳ 正在合成试听语音...";
+    try {
+      await voice.speak("*轻轻晃动水晶杯* 欢迎回到琥珀灯塔酒馆，声音与 3D 记忆星图已准备就绪。", { characterId: state.activeCharacterId || "", configOverride: cfg, volume: cfg.volume });
+      $("voice-status").textContent = "🔊 正在播放试听语音";
+    } catch (err) { $("voice-status").textContent = `❌ 试听失败：${err.message}`; }
+  });
+  $("vcfg-amb-enabled").addEventListener("change", () => { const c = gatherVoiceConfig(); voice.setAmbience(c.ambience.enabled, c.ambience.preset, c.ambience.volume); });
+  $("vcfg-amb-preset").addEventListener("change", () => { const c = gatherVoiceConfig(); if (c.ambience.enabled) voice.setAmbience(true, c.ambience.preset, c.ambience.volume); });
+  $("vcfg-amb-vol").addEventListener("input", () => { const c = gatherVoiceConfig(); if (c.ambience.enabled) voice.setAmbience(true, c.ambience.preset, c.ambience.volume); });
+
   $("btn-quick-memorize").addEventListener("click", async () => {
     const text = $("chat-input").value.trim();
-    if (!text) {
-      toast("请先在输入框填写要存入 3D 记忆库的内容");
-      return;
-    }
-    const res = await api.saveMemory({
-      character_id: state.activeCharacterId || "",
-      title: text.slice(0, 16),
-      content: text,
-      layer: "episodic",
-      tags: ["手动记录"],
-      importance: 0.85,
-    });
+    if (!text) { toast("请先在输入框填写要存入 3D 记忆库的内容"); return; }
+    const res = await api.saveMemory({ character_id: state.activeCharacterId || "", title: text.slice(0, 16), content: text, layer: "episodic", tags: ["手动记录"], importance: 0.85 });
     state.memoryGraph = res.graph;
     sync3DVault();
     toast(`💾 已存入 3D 记忆库：${res.memory.title}`);
   });
-
-  $("chat-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      sendChat(false);
-    }
-  });
+  $("chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(false); } });
 
   $("btn-modal-close").addEventListener("click", closeModal);
   $("btn-modal-cancel").addEventListener("click", closeModal);
-  $("btn-modal-save").addEventListener("click", async () => {
-    if (state.modalSaveFn) {
-      await state.modalSaveFn();
-      closeModal();
-    }
-  });
+  $("btn-modal-save").addEventListener("click", async () => { if (state.modalSaveFn) { await state.modalSaveFn(); closeModal(); } });
 
   window.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "m") {
@@ -995,7 +887,4 @@ function bindUI() {
   });
 }
 
-init().catch((err) => {
-  console.error(err);
-  toast(`初始化失败：${err.message}`);
-});
+init().catch((err) => { console.error(err); toast(`初始化失败：${err.message}`); });
