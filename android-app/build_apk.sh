@@ -47,7 +47,7 @@ javac -source 1.8 -target 1.8 -encoding UTF-8 \
   @"$BUILD_DIR/sources.txt"
 
 echo "[4/6] Converting bytecode to DEX with d8..."
-find "$SCRIPT_DIR/classes" -name "*.class" > "$BUILD_DIR/classes.txt"
+find "$BUILD_DIR/classes" -name "*.class" > "$BUILD_DIR/classes.txt"
 d8 --lib "$ANDROID_JAR" --min-api 24 --output "$BUILD_DIR/dex" $(cat "$BUILD_DIR/classes.txt")
 
 echo "[5/6] Packaging classes.dex into APK..."

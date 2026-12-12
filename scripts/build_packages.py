@@ -23,6 +23,7 @@ APP_FILES = [
     "frontend/index.html",
     "frontend/css/style.css",
     "frontend/js/api.js",
+    "frontend/js/anime_art.js",
     "frontend/js/memory3d.js",
     "frontend/js/voice.js",
     "frontend/js/app.js",
@@ -40,8 +41,7 @@ def sha256_file(path: Path) -> str:
 def build_tar_package(out_path: Path, prefix: str, extra_files: list[tuple[Path, str]]) -> Path:
     with tarfile.open(out_path, "w:gz") as tf:
         for rel in APP_FILES:
-            src = ROOT / rel
-            tf.add(src, arcname=f"{prefix}/{rel}")
+            tf.add(ROOT / rel, arcname=f"{prefix}/{rel}")
         for src, arc_rel in extra_files:
             tf.add(src, arcname=f"{prefix}/{arc_rel}")
     return out_path
@@ -50,8 +50,7 @@ def build_tar_package(out_path: Path, prefix: str, extra_files: list[tuple[Path,
 def build_zip_package(out_path: Path, prefix: str, extra_files: list[tuple[Path, str]]) -> Path:
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for rel in APP_FILES:
-            src = ROOT / rel
-            zf.write(src, arcname=f"{prefix}/{rel}")
+            zf.write(ROOT / rel, arcname=f"{prefix}/{rel}")
         for src, arc_rel in extra_files:
             zf.write(src, arcname=f"{prefix}/{arc_rel}")
     return out_path
@@ -60,33 +59,12 @@ def build_zip_package(out_path: Path, prefix: str, extra_files: list[tuple[Path,
 def build_all(out_dir: Path, version: str = "1.1.0") -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     prefix = f"Tavern-Hub-{version}"
-
-    linux_pkg = build_tar_package(
-        out_dir / f"Tavern-Hub-{version}-linux.tar.gz",
-        prefix,
-        [(ROOT / "packaging/linux/install.sh", "install.sh")],
-    )
-    windows_pkg = build_zip_package(
-        out_dir / f"Tavern-Hub-{version}-windows.zip",
-        prefix,
-        [
-            (ROOT / "packaging/windows/install.bat", "install.bat"),
-            (ROOT / "packaging/windows/start.bat", "start.bat"),
-        ],
-    )
-    android_pkg = build_tar_package(
-        out_dir / f"Tavern-Hub-{version}-android-termux.tar.gz",
-        prefix,
-        [
-            (ROOT / "packaging/android/install-android.sh", "install-android.sh"),
-            (ROOT / "packaging/android/start-android.sh", "start-android.sh"),
-        ],
-    )
-
+    linux_pkg = build_tar_package(out_dir / f"Tavern-Hub-{version}-linux.tar.gz", prefix, [(ROOT / "packaging/linux/install.sh", "install.sh")])
+    windows_pkg = build_zip_package(out_dir / f"Tavern-Hub-{version}-windows.zip", prefix, [(ROOT / "packaging/windows/install.bat", "install.bat"), (ROOT / "packaging/windows/start.bat", "start.bat")])
+    android_pkg = build_tar_package(out_dir / f"Tavern-Hub-{version}-android-termux.tar.gz", prefix, [(ROOT / "packaging/android/install-android.sh", "install-android.sh"), (ROOT / "packaging/android/start-android.sh", "start-android.sh")])
     artifacts = [linux_pkg, windows_pkg, android_pkg]
-    sums_lines = [f"{sha256_file(p)}  {p.name}" for p in artifacts]
     sums_path = out_dir / "SHA256SUMS.txt"
-    sums_path.write_text("\n".join(sums_lines) + "\n", encoding="utf-8")
+    sums_path.write_text("\n".join(f"{sha256_file(p)}  {p.name}" for p in artifacts) + "\n", encoding="utf-8")
     return artifacts + [sums_path]
 
 
@@ -95,9 +73,7 @@ def main() -> int:
     parser.add_argument("--out", default=str(ROOT / "dist"), help="Output directory")
     parser.add_argument("--version", default="1.1.0", help="Package version")
     args = parser.parse_args()
-
-    built = build_all(Path(args.out), args.version)
-    for p in built:
+    for p in build_all(Path(args.out), args.version):
         print(f"[BUILT] {p.name} ({p.stat().st_size} bytes)")
     return 0
 
