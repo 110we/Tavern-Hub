@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>Tavern-Hub · AI 酒馆 &amp; 调用式 3D 记忆库</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Left Configuration & Tavern Sidebar -->
+    <aside id="sidebar" class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">🍸</div>
+        <div>
+          <div class="brand-title">Tavern-Hub</div>
+          <div class="brand-sub">AI 酒馆 · 调用式 3D 记忆库</div>
+        </div>
+        <button id="btn-close-sidebar" class="icon-btn mobile-only" title="收起侧栏">✕</button>
+      </div>
+
+      <nav class="tab-bar" role="tablist">
+        <button class="tab-btn active" data-tab="characters">🎭 角色</button>
+        <button class="tab-btn" data-tab="models">🤖 模型</button>
+        <button class="tab-btn" data-tab="presets">🎛️ 参数</button>
+        <button class="tab-btn" data-tab="world">📖 世界书</button>
+        <button class="tab-btn" data-tab="memcfg">🧠 记忆配置</button>
+      </nav>
+
+      <div class="tab-panels">
+        <!-- Tab 1: Characters & Sessions -->
+        <section id="tab-characters" class="tab-panel active">
+          <div class="section-head">
+            <span>角色卡</span>
+            <div class="btn-group">
+              <button id="btn-new-char" class="mini-btn">+ 新建</button>
+              <label class="mini-btn file-label">导入V2<input id="input-import-char" type="file" accept=".json" hidden /></label>
+            </div>
+          </div>
+          <div id="character-list" class="card-list"></div>
+
+          <div class="section-head mt-12">
+            <span>当前角色会话</span>
+            <button id="btn-new-session" class="mini-btn">+ 新对话</button>
+          </div>
+          <div id="session-list" class="session-list"></div>
+        </section>
+
+        <!-- Tab 2: All Model Providers -->
+        <section id="tab-models" class="tab-panel">
+          <div class="section-head">
+            <span>模型渠道（全协议）</span>
+            <button id="btn-add-provider" class="mini-btn">+ 自定义</button>
+          </div>
+          <select id="provider-select" class="select-input"></select>
+
+          <div class="form-grid mt-10">
+            <label>渠道名称
+              <input id="prov-name" type="text" placeholder="如 DeepSeek / OpenAI" />
+            </label>
+            <label>API 协议
+              <select id="prov-protocol">
+                <option value="openai">OpenAI 兼容 (GPT/DeepSeek/Kimi/Qwen/Ollama...)</option>
+                <option value="anthropic">Anthropic Claude Messages</option>
+                <option value="gemini">Google Gemini API</option>
+              </select>
+            </label>
+            <label>Base URL
+              <input id="prov-base-url" type="url" placeholder="https://api.openai.com/v1" />
+            </label>
+            <label>API Key
+              <input id="prov-api-key" type="password" placeholder="sk-... (本地 Ollama 可留空)" />
+            </label>
+            <label>模型名称（可手填或下方选择）
+              <input id="prov-model" type="text" placeholder="gpt-4o-mini / deepseek-chat" list="prov-model-datalist" />
+              <datalist id="prov-model-datalist"></datalist>
+            </label>
+          </div>
+
+          <div class="btn-row mt-10">
+            <button id="btn-save-provider" class="primary-btn">保存并启用</button>
+            <button id="btn-fetch-models" class="secondary-btn">拉取模型</button>
+            <button id="btn-test-provider" class="secondary-btn">测试连接</button>
+          </div>
+          <div id="provider-status" class="status-box"></div>
+        </section>
+
+        <!-- Tab 3: Sampling Parameters & Presets -->
+        <section id="tab-presets" class="tab-panel">
+          <div class="section-head">
+            <span>生成预设与采样参数</span>
+            <button id="btn-new-preset" class="mini-btn">+ 新建</button>
+          </div>
+          <select id="preset-select" class="select-input"></select>
+
+          <div class="form-grid mt-10">
+            <label>预设名称
+              <input id="preset-name" type="text" />
+            </label>
+            <label>System Prompt（全局系统提示词）
+              <textarea id="preset-system" rows="3"></textarea>
+            </label>
+            <label>Post-History Instructions（后置引导 / JB 指令）
+              <textarea id="preset-post" rows="2"></textarea>
+            </label>
+
+            <div class="slider-grid">
+              <label>Temperature <span id="val-temp" class="val-pill">0.85</span>
+                <input id="param-temperature" type="range" min="0" max="2" step="0.05" value="0.85" />
+              </label>
+              <label>Top P <span id="val-top-p" class="val-pill">0.92</span>
+                <input id="param-top-p" type="range" min="0" max="1" step="0.01" value="0.92" />
+              </label>
+              <label>Top K <span id="val-top-k" class="val-pill">40</span>
+                <input id="param-top-k" type="range" min="0" max="200" step="1" value="40" />
+              </label>
+              <label>Min P <span id="val-min-p" class="val-pill">0.05</span>
+                <input id="param-min-p" type="range" min="0" max="1" step="0.01" value="0.05" />
+              </label>
+              <label>Frequency Penalty <span id="val-freq" class="val-pill">0.10</span>
+                <input id="param-frequency-penalty" type="range" min="-2" max="2" step="0.05" value="0.1" />
+              </label>
+              <label>Presence Penalty <span id="val-pres" class="val-pill">0.10</span>
+                <input id="param-presence-penalty" type="range" min="-2" max="2" step="0.05" value="0.1" />
+              </label>
+              <label>Repetition Penalty <span id="val-rep" class="val-pill">1.08</span>
+                <input id="param-repetition-penalty" type="range" min="1" max="2" step="0.02" value="1.08" />
+              </label>
+            </div>
+
+            <div class="two-col">
+              <label>Max Tokens
+                <input id="param-max-tokens" type="number" min="64" max="32768" step="64" value="1024" />
+              </label>
+              <label>Context Length
+                <input id="param-context-length" type="number" min="2048" max="262144" step="1024" value="16384" />
+              </label>
+            </div>
+
+            <label>Stop Sequences（逗号分隔）
+              <input id="param-stop" type="text" placeholder="例如: ###, User:" />
+            </label>
+            <label class="checkbox-row">
+              <input id="param-stream" type="checkbox" checked /> 启用 SSE 流式输出
+            </label>
+          </div>
+
+          <div class="btn-row mt-10">
+            <button id="btn-save-preset" class="primary-btn">保存并启用预设</button>
+            <button id="btn-delete-preset" class="danger-btn">删除</button>
+          </div>
+        </section>
+
+        <!-- Tab 4: World Info & User Persona -->
+        <section id="tab-world" class="tab-panel">
+          <div class="section-head"><span>用户人设（Persona）</span></div>
+          <div class="form-grid">
+            <label>你的称呼
+              <input id="persona-name" type="text" />
+            </label>
+            <label>人设描述
+              <textarea id="persona-desc" rows="2"></textarea>
+            </label>
+            <button id="btn-save-persona" class="secondary-btn">保存人设</button>
+          </div>
+
+          <div class="section-head mt-14">
+            <span>世界书（Lorebook 关键词触发）</span>
+            <button id="btn-add-lore" class="mini-btn">+ 添加</button>
+          </div>
+          <div id="lorebook-list" class="card-list"></div>
+        </section>
+
+        <!-- Tab 5: Memory Bank Configuration -->
+        <section id="tab-memcfg" class="tab-panel">
+          <div class="section-head">
+            <span>记忆库核心配置</span>
+            <button id="btn-open-3d-from-cfg" class="mini-btn glow-btn">🧊 呼出3D</button>
+          </div>
+          <div class="form-grid">
+            <label class="checkbox-row"><input id="mcfg-enabled" type="checkbox" checked /> 启用记忆库系统</label>
+            <label class="checkbox-row"><input id="mcfg-auto-recall" type="checkbox" checked /> 对话时自动召回并触发 3D 高亮</label>
+            <label class="checkbox-row"><input id="mcfg-auto-extract" type="checkbox" checked /> 自动提取关键事实写入记忆节点</label>
+
+            <label>检索策略
+              <select id="mcfg-mode">
+                <option value="hybrid">混合检索（关键词 + 语义 TF-IDF + 可选向量）</option>
+                <option value="keyword">精确关键词与标签优先</option>
+                <option value="semantic">纯语义相似度优先</option>
+              </select>
+            </label>
+
+            <div class="two-col">
+              <label>Top-K 召回数
+                <input id="mcfg-topk" type="number" min="1" max="20" value="5" />
+              </label>
+              <label>最低相关阈值
+                <input id="mcfg-minscore" type="number" min="0" max="1" step="0.02" value="0.12" />
+              </label>
+              <label>最大注入 Token
+                <input id="mcfg-maxtokens" type="number" min="100" max="8000" step="100" value="1200" />
+              </label>
+              <label>时间衰减系数
+                <input id="mcfg-decay" type="number" min="0" max="1" step="0.01" value="0.05" />
+              </label>
+            </div>
+
+            <div class="sub-box">
+              <div class="sub-title">3D 记忆库视觉与交互</div>
+              <label class="checkbox-row"><input id="mcfg-3d-rotate" type="checkbox" checked /> 自动星轨慢速旋转</label>
+              <label class="checkbox-row"><input id="mcfg-3d-edges" type="checkbox" checked /> 显示节点语义关联能量线</label>
+              <label class="checkbox-row"><input id="mcfg-3d-labels" type="checkbox" checked /> 显示 3D 节点标题标签</label>
+              <label class="checkbox-row"><input id="mcfg-3d-pulse" type="checkbox" checked /> AI 召回时节点爆发脉冲光环</label>
+            </div>
+
+            <div class="sub-box">
+              <div class="sub-title">外部 Embedding 向量 API（可选，默认零依赖本地引擎）</div>
+              <label class="checkbox-row"><input id="mcfg-emb-enabled" type="checkbox" /> 启用外部 Embedding API</label>
+              <label>Embedding Base URL
+                <input id="mcfg-emb-url" type="url" placeholder="https://api.openai.com/v1" />
+              </label>
+              <label>Embedding API Key
+                <input id="mcfg-emb-key" type="password" placeholder="sk-..." />
+              </label>
+              <label>Embedding Model
+                <input id="mcfg-emb-model" type="text" value="text-embedding-3-small" />
+              </label>
+            </div>
+
+            <label>注入模板（`{memories}` 替换为召回内容）
+              <textarea id="mcfg-template" rows="2"></textarea>
+            </label>
+          </div>
+
+          <div class="btn-row mt-10">
+            <button id="btn-save-memcfg" class="primary-btn">保存记忆配置</button>
+            <button id="btn-export-memories" class="secondary-btn">导出记忆</button>
+            <label class="secondary-btn file-label">导入<input id="input-import-memories" type="file" accept=".json" hidden /></label>
+          </div>
+        </section>
+      </div>
+    </aside>
+
+    <!-- Main Tavern Chat Workspace -->
+    <main class="chat-main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btn-toggle-sidebar" class="icon-btn" title="切换侧栏">☰</button>
+          <div id="active-char-avatar" class="char-avatar-badge">🍸</div>
+          <div>
+            <div id="active-char-name" class="topbar-title">加载中...</div>
+            <div id="active-model-badge" class="topbar-meta">模型加载中...</div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button id="btn-invoke-3d" class="invoke-3d-btn" title="呼出调用式 3D 记忆库 (Ctrl+M)">
+            <span class="pulse-dot"></span>
+            🧊 调用 3D 记忆库
+            <span id="mem-count-pill" class="count-pill">0</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Forced / Queued Memory Bar -->
+      <div id="queued-memory-bar" class="queued-bar hidden">
+        <span class="queued-label">⚡ 本轮已调用 3D 记忆：</span>
+        <div id="queued-memory-chips" class="chip-row"></div>
+        <button id="btn-clear-queued" class="mini-btn">清空</button>
+      </div>
+
+      <!-- Chat Message Stream -->
+      <div id="chat-messages" class="chat-messages"></div>
+
+      <!-- Composer -->
+      <footer class="composer-wrap">
+        <div class="composer">
+          <textarea id="chat-input" rows="2" placeholder="输入对话内容... (Enter 发送，Shift+Enter 换行，Ctrl+M 呼出 3D 记忆库)"></textarea>
+          <div class="composer-actions">
+            <button id="btn-quick-memorize" class="secondary-btn" title="将输入框内容直接存为 3D 记忆节点">💾 存记忆</button>
+            <button id="btn-regenerate" class="secondary-btn" title="重新生成最后一条回复">↻ 重试</button>
+            <button id="btn-send" class="primary-btn">发送 ➤</button>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Callable 3D Memory Vault Overlay -->
+  <div id="vault-overlay" class="vault-overlay hidden" aria-hidden="true">
+    <div id="vault-window" class="vault-window">
+      <header class="vault-header">
+        <div class="vault-title-wrap">
+          <span class="vault-icon">🧊</span>
+          <div>
+            <div class="vault-title">调用式 3D 记忆星图 · Callable 3D Memory Vault</div>
+            <div class="vault-sub">拖拽旋转 · 滚轮/手势缩放 · 点击节点聚焦并一键调用注入对话</div>
+          </div>
+        </div>
+        <div class="vault-controls">
+          <input id="vault-search-input" type="text" placeholder="输入关键词/意图实时调用 3D 记忆..." />
+          <button id="btn-vault-recall" class="primary-btn">⚡ 检索调用</button>
+          <button id="btn-vault-add" class="secondary-btn">+ 新节点</button>
+          <button id="btn-vault-reset-cam" class="icon-btn" title="重置视角">⌖</button>
+          <button id="btn-vault-fullscreen" class="icon-btn" title="全屏切换">⛶</button>
+          <button id="btn-vault-close" class="icon-btn" title="收起 (Esc)">✕</button>
+        </div>
+      </header>
+
+      <div class="vault-body">
+        <div class="vault-stage">
+          <canvas id="memory-3d-canvas"></canvas>
+          <div id="vault-legend" class="vault-legend"></div>
+          <div id="vault-telemetry" class="vault-telemetry hidden"></div>
+        </div>
+
+        <aside id="vault-inspector" class="vault-inspector">
+          <div id="inspector-empty" class="inspector-empty">
+            <div class="empty-orb">✨</div>
+            <p>点击左侧 3D 空间中的任意记忆节点，查看详情、调整层级权重，或<strong>一键调用注入当前酒馆对话</strong>。</p>
+            <button id="btn-inspector-new" class="primary-btn mt-10">+ 创建新记忆节点</button>
+          </div>
+
+          <div id="inspector-form" class="inspector-form hidden">
+            <div class="section-head">
+              <span id="insp-heading">记忆节点详情</span>
+              <span id="insp-recall-badge" class="val-pill">已调用 0 次</span>
+            </div>
+            <input id="insp-id" type="hidden" />
+            <label>记忆标题
+              <input id="insp-title" type="text" placeholder="简洁标题" />
+            </label>
+            <label>记忆层级（决定 3D 星轨半径与权重）
+              <select id="insp-layer">
+                <option value="core">🟡 核心设定 (Core · 内核轨)</option>
+                <option value="relationship">🩷 关系羁绊 (Relationship · 第二轨)</option>
+                <option value="episodic">🔵 情景记忆 (Episodic · 第三轨)</option>
+                <option value="lore">🟣 世界知识 (Lore · 第四轨)</option>
+                <option value="working">🟢 短期工作 (Working · 外层轨)</option>
+              </select>
+            </label>
+            <label>记忆内容
+              <textarea id="insp-content" rows="4" placeholder="记录需要 AI 记住的事实、事件、偏好或设定..."></textarea>
+            </label>
+            <label>标签（逗号分隔，用于关联连线与关键词召回）
+              <input id="insp-tags" type="text" placeholder="例如: 酒馆, 暗号, 约定" />
+            </label>
+            <label>重要度权重 <span id="insp-imp-val" class="val-pill">0.80</span>
+              <input id="insp-importance" type="range" min="0.1" max="1" step="0.05" value="0.8" />
+            </label>
+            <label class="checkbox-row">
+              <input id="insp-pinned" type="checkbox" /> 常驻置顶（每轮对话必定注入）
+            </label>
+
+            <div class="btn-row mt-10">
+              <button id="btn-insp-invoke" class="invoke-node-btn">⚡ 立即调用到对话</button>
+            </div>
+            <div class="btn-row mt-8">
+              <button id="btn-insp-save" class="primary-btn">保存节点</button>
+              <button id="btn-insp-delete" class="danger-btn">删除</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- Generic Modal for Character / Lorebook Editing -->
+  <div id="modal-overlay" class="modal-overlay hidden">
+    <div class="modal-card">
+      <div class="section-head">
+        <span id="modal-title">编辑</span>
+        <button id="btn-modal-close" class="icon-btn">✕</button>
+      </div>
+      <div id="modal-body" class="form-grid mt-10"></div>
+      <div class="btn-row mt-12">
+        <button id="btn-modal-save" class="primary-btn">保存</button>
+        <button id="btn-modal-cancel" class="secondary-btn">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
